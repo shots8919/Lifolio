@@ -52,8 +52,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (!apiKey) {
     return json({ error: 'GEMINI_API_KEY が未設定です（supabase secrets set GEMINI_API_KEY=...）' }, 500)
   }
+  // 既定は「最新の Flash-Lite」を指すエイリアス。固定名（例: gemini-2.0-flash）は
+  // 提供終了で 404 になるため（2026-12 に実際に発生）、自動追従させる。
+  // 特定モデルに固定したい場合は Secret GEMINI_MODEL で上書きする。
   // @ts-ignore
-  const model = Deno.env.get('GEMINI_MODEL') || 'gemini-2.0-flash'
+  const model = Deno.env.get('GEMINI_MODEL') || 'gemini-flash-lite-latest'
 
   let input: unknown
   try {

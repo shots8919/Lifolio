@@ -24,6 +24,15 @@
   - 実測: `POST https://daxobewnunuofkxrkmri.supabase.co/functions/v1/finance-summary` → `404 NOT_FOUND`
 - 分析ページ自体は未デプロイでも動作する（AI要約カードがエラー表示になるだけ）。
 
+## モデル選定メモ（2026-12-28 検証）
+| モデル | 結果 |
+|---|---|
+| `gemini-2.0-flash`（旧既定） | ❌ 404 提供終了 |
+| `gemini-2.5-flash` | ❌ 404 新規ユーザー提供終了 |
+| `gemini-flash-latest` | ❌ 120秒でタイムアウト（Edge Functionに不向き） |
+| **`gemini-flash-lite-latest`（新既定）** | ✅ 約1秒・ルール遵守・前月比の数値も正確 |
+| `gemini-3.5-flash-lite` | ✅ 動作（固定したい場合の候補） |
+
 ## 前提
 - Supabase CLI: 導入済み（v2.116.0 / `~/.local/bin/supabase`）。手順は `S1-environments.md §1`。
   ```bash
@@ -45,7 +54,8 @@ supabase link --project-ref daxobewnunuofkxrkmri
 
 # 2) Gemini キーを Secret として登録（クライアントには出ない）
  supabase secrets set GEMINI_API_KEY='＜Google AI StudioのAPIキー＞'
-#   任意でモデル変更: supabase secrets set GEMINI_MODEL='gemini-2.0-flash'
+#   任意でモデル固定: supabase secrets set GEMINI_MODEL='gemini-3.5-flash-lite'
+#   （既定は自動追従エイリアス gemini-flash-lite-latest。gemini-2.0-flash / 2.5-flash は提供終了）
 
 # 3) 関数をデプロイ（--use-api で Docker 不要）
 supabase functions deploy finance-summary --use-api
