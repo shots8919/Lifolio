@@ -1,9 +1,15 @@
 // ============================================================================
-// financeAnalytics.ts ── 家計AI分析の集計ロジック（読取専用・純粋関数）
+// financeAnalytics.ts ── 家計分析の集計ロジック（読取専用・純粋関数）
 //
-// account_records（確定済みの月次記録）だけを入力に、推移・月次比較・目標到達を
-// 算出する。DBへの書込や推測・自動修正は一切行わない（要件: 読取専用の数値提示）。
+// account_records（確定済みの月次記録）だけを入力に、推移・月次比較を算出する。
+// DBへの書込や推測・自動修正は一切行わない（要件: 読取専用の数値提示）。
 // ⚠ 保護対象の振込計算(transferCalc)には依存しない。ここは派生的な「分析」レイヤ。
+//
+// 共有口座の運用（2026-12 ユーザー確認）:
+//   共有口座は「生活費の支払い口座」。毎月「目標残高 − 現在残高」を2人で振り込み、
+//   目標残高まで補充する。よって
+//     使った額（推定） = 前月の目標残高 − 今回の残高
+//   となる（前回の補充から今回までに共有口座から出ていった額）。
 // ============================================================================
 import type { AccountRecord } from '@/types'
 
@@ -24,41 +30,76 @@ export interface MonthlyPoint {
   transTotal: number
   targetBalance: number
   currentBalance: number
-  /** 目標到達率(%) = current/target*100。target<=0 は 0 とする */
-  achievementPct: number
+  /** 負担比率（記録時の手取り比率, 0〜1） */
+  shareShota: number
+  shareMiyu: number
+  /**
+   * 共有口座で使った額（推定）= 前月の目標残高 − 今回の残高。
+   * 直前の月（暦の前月）の記録が無い場合は算出できないので null。
+   */
+  spent: number | null
+  /** 目標残高の変更額（今回 − 前月）。前月の記録が無ければ 0 */
+  targetChange: number
+}
+
+/** 'YYYY-MM' の前月を返す（年跨ぎ対応） */
+export function prevMonth(ym: string): string {
+  const [y, m] = ym.split('-').map(Number)
+  const d = m === 1 ? { y: y - 1, m: 12 } : { y, m: m - 1 }
+  return `${d.y}-${String(d.m).padStart(2, '0')}`
+}
+
+/** 'YYYY-MM' の前年同月を返す */
+export function sameMonthLastYear(ym: string): string {
+  const [y, m] = ym.split('-').map(Number)
+  return `${y - 1}-${String(m).padStart(2, '0')}`
+}
+
+/** 'YYYY-MM' → 'YYYY年M月' */
+export function formatMonthJa(ym: string): string {
+  const [y, m] = ym.split('-')
+  return `${y}年${Number(m)}月`
+}
+
+function share(ratio: number, part: number, total: number): number {
+  const r = Number(ratio)
+  if (Number.isFinite(r) && r > 0) return r
+  return total > 0 ? part / total : 0
 }
 
 /** account_records を月昇順の MonthlyPoint 列に正規化する */
 export function toMonthlySeries(records: AccountRecord[]): MonthlyPoint[] {
-  return records
+  const sorted = records
     .filter(r => !!r.month)
     .slice()
     .sort((a, b) => a.month.localeCompare(b.month))
-    .map(r => {
-      const salaryTotal = r.salary_shota + r.salary_miyu
-      const deductTotal = r.shota_deduct + r.miyu_deduct
-      const netTotal = r.net_shota + r.net_miyu
-      const transTotal = r.trans_shota + r.trans_miyu
-      const achievementPct = r.target_balance > 0 ? (r.current_balance / r.target_balance) * 100 : 0
-      return {
-        month: r.month,
-        salaryShota: r.salary_shota,
-        salaryMiyu: r.salary_miyu,
-        salaryTotal,
-        deductShota: r.shota_deduct,
-        deductMiyu: r.miyu_deduct,
-        deductTotal,
-        netShota: r.net_shota,
-        netMiyu: r.net_miyu,
-        netTotal,
-        transShota: r.trans_shota,
-        transMiyu: r.trans_miyu,
-        transTotal,
-        targetBalance: r.target_balance,
-        currentBalance: r.current_balance,
-        achievementPct,
-      }
-    })
+
+  return sorted.map((r, i) => {
+    const prev = i > 0 ? sorted[i - 1] : null
+    const consecutive = !!prev && prev.month === prevMonth(r.month)
+    const transTotal = r.trans_shota + r.trans_miyu
+    return {
+      month: r.month,
+      salaryShota: r.salary_shota,
+      salaryMiyu: r.salary_miyu,
+      salaryTotal: r.salary_shota + r.salary_miyu,
+      deductShota: r.shota_deduct,
+      deductMiyu: r.miyu_deduct,
+      deductTotal: r.shota_deduct + r.miyu_deduct,
+      netShota: r.net_shota,
+      netMiyu: r.net_miyu,
+      netTotal: r.net_shota + r.net_miyu,
+      transShota: r.trans_shota,
+      transMiyu: r.trans_miyu,
+      transTotal,
+      targetBalance: r.target_balance,
+      currentBalance: r.current_balance,
+      shareShota: share(r.ratio_shota, r.trans_shota, transTotal),
+      shareMiyu: share(r.ratio_miyu, r.trans_miyu, transTotal),
+      spent: consecutive ? prev!.target_balance - r.current_balance : null,
+      targetChange: consecutive ? r.target_balance - prev!.target_balance : 0,
+    }
+  })
 }
 
 /** 前月比・前年同月比などの差分。pct は前値が0のとき null（比率算出不能） */
@@ -73,91 +114,131 @@ export function delta(current: number, previous: number): Delta {
   return { abs, pct }
 }
 
-/** 'YYYY-MM' の前月を返す（月をまたぐ・年跨ぎ対応） */
-export function prevMonth(ym: string): string {
-  const [y, m] = ym.split('-').map(Number)
-  const d = m === 1 ? { y: y - 1, m: 12 } : { y, m: m - 1 }
-  return `${d.y}-${String(d.m).padStart(2, '0')}`
-}
-
-/** 'YYYY-MM' の前年同月を返す */
-export function sameMonthLastYear(ym: string): string {
-  const [y, m] = ym.split('-').map(Number)
-  return `${y - 1}-${String(m).padStart(2, '0')}`
+/** 両方が数値のときだけ差分を返す（片方が null なら比較不能） */
+export function deltaOrNull(current: number | null | undefined, previous: number | null | undefined): Delta | null {
+  if (current == null || previous == null) return null
+  return delta(current, previous)
 }
 
 export function findByMonth(series: MonthlyPoint[], month: string): MonthlyPoint | null {
   return series.find(p => p.month === month) ?? null
 }
 
-/** ダッシュボード用の要約 */
+/** 画面上部「今月のまとめ」用の要約 */
 export interface FinanceSummary {
   count: number
+  first: MonthlyPoint | null
   latest: MonthlyPoint | null
-  /** latest の直前の実データ点（歴史上の1つ前。月が飛んでいても直近の記録） */
+  /** latest の暦上の前月（記録が無ければ null。月が飛んでいる場合は比較しない） */
   prevPoint: MonthlyPoint | null
-  /** latest と同じ月の前年（存在すれば） */
+  /** latest の前年同月（記録が無ければ null） */
   yoyPoint: MonthlyPoint | null
-  /** 全期間の振込総額 */
-  totalTransferred: number
-  /** 給料合計の平均 */
-  avgSalaryTotal: number
 }
 
-export function summarize(records: AccountRecord[]): FinanceSummary {
-  const series = toMonthlySeries(records)
+export function summarize(series: MonthlyPoint[]): FinanceSummary {
   const count = series.length
   const latest = count > 0 ? series[count - 1] : null
-  const prevPoint = count > 1 ? series[count - 2] : null
-  const yoyPoint = latest ? findByMonth(series, sameMonthLastYear(latest.month)) : null
-  const totalTransferred = series.reduce((s, p) => s + p.transTotal, 0)
-  const avgSalaryTotal = count > 0 ? Math.round(series.reduce((s, p) => s + p.salaryTotal, 0) / count) : 0
-  return { count, latest, prevPoint, yoyPoint, totalTransferred, avgSalaryTotal }
+  return {
+    count,
+    first: count > 0 ? series[0] : null,
+    latest,
+    prevPoint: latest ? findByMonth(series, prevMonth(latest.month)) : null,
+    yoyPoint: latest ? findByMonth(series, sameMonthLastYear(latest.month)) : null,
+  }
+}
+
+/** 「使った額」の直近N件の統計 */
+export interface SpendingStats {
+  /** 統計の対象にした月数（spent が算出できた月のみ） */
+  counted: number
+  avg: number | null
+  max: { month: string; value: number } | null
+  min: { month: string; value: number } | null
+}
+
+export function spendingStats(series: MonthlyPoint[], windowSize = 12): SpendingStats {
+  const pts = series.slice(-windowSize).filter((p): p is MonthlyPoint & { spent: number } => p.spent !== null)
+  if (pts.length === 0) return { counted: 0, avg: null, max: null, min: null }
+  let max = pts[0]
+  let min = pts[0]
+  for (const p of pts) {
+    if (p.spent > max.spent) max = p
+    if (p.spent < min.spent) min = p
+  }
+  return {
+    counted: pts.length,
+    avg: Math.round(pts.reduce((s, p) => s + p.spent, 0) / pts.length),
+    max: { month: max.month, value: max.spent },
+    min: { month: min.month, value: min.spent },
+  }
+}
+
+const yen = (n: number) => `${n.toLocaleString('ja-JP')}円`
+const moreLess = (d: number, more: string, less: string) => (d > 0 ? more : less)
+
+/**
+ * 「ポイント」欄の箇条書き（数値の事実のみ。助言・評価・推測はしない）。
+ * 上のまとめ欄に出ている数値の繰り返しは避け、推移から読み取れる事実を並べる。
+ */
+export function buildHighlights(series: MonthlyPoint[], windowSize = 12): string[] {
+  const { latest } = summarize(series)
+  if (!latest) return []
+  const out: string[] = []
+  const m = formatMonthJa(latest.month)
+
+  if (latest.spent === null) {
+    out.push(`${m}は前月の記録がないため、使った額を算出できません。`)
+  }
+
+  if (latest.targetChange !== 0) {
+    const before = latest.targetBalance - latest.targetChange
+    out.push(
+      `${m}は目標残高を${yen(before)}から${yen(latest.targetBalance)}に変更したため、` +
+      `振込額は使った額より${yen(Math.abs(latest.targetChange))}${moreLess(latest.targetChange, '多く', '少なく')}なっています。`,
+    )
+  }
+
+  const st = spendingStats(series, windowSize)
+  if (st.counted >= 3 && st.avg !== null && st.max && st.min) {
+    if (latest.spent !== null) {
+      const d = latest.spent - st.avg
+      out.push(
+        d === 0
+          ? `直近${st.counted}ヶ月の平均（${yen(st.avg)}）と同じでした。`
+          : `直近${st.counted}ヶ月の平均（${yen(st.avg)}）より${yen(Math.abs(d))}${moreLess(d, '多い', '少ない')}額でした。`,
+      )
+    }
+    out.push(
+      `直近${st.counted}ヶ月で最も多かったのは${formatMonthJa(st.max.month)}（${yen(st.max.value)}）、` +
+      `最も少なかったのは${formatMonthJa(st.min.month)}（${yen(st.min.value)}）です。`,
+    )
+  }
+  return out
 }
 
 // ─── AI要約への入力（Edge Function に渡すJSON） ─────────────────
-// AIには「この数値の事実だけを説明」させる。生成物はサーバ(Edge Function)経由で、
-// APIキーはクライアントに露出させない。ここでは渡す数値を正規化するだけ。
-const round1 = (n: number) => Math.round(n * 10) / 10
-function pickForAi(p: MonthlyPoint) {
-  return {
-    salaryTotal: p.salaryTotal,
-    deductTotal: p.deductTotal,
-    netTotal: p.netTotal,
-    transTotal: p.transTotal,
-    targetBalance: p.targetBalance,
-    currentBalance: p.currentBalance,
-    achievementPct: round1(p.achievementPct),
-  }
-}
-export type AiMonthFigures = ReturnType<typeof pickForAi>
-
+// Gemini 無料枠の規約は「個人情報・機微情報を送らない」ことを求めているため、
+// 送るのは「共有口座で使った額」の推移（世帯合計）と振込合計だけに絞る。
+// 給料・控除・残高・氏名は送らない。キーは日本語にし、AIが英語の項目名を
+// 本文に書き写さないようにする（2026-12 に transTotal 等が混入した対策）。
 export interface AiSummaryInput {
-  latestMonth: string
-  count: number
-  totalTransferred: number
-  avgSalaryTotal: number
-  latest: AiMonthFigures
-  prev: AiMonthFigures | null
-  yoy: AiMonthFigures | null
-  recent: { month: string; salaryTotal: number; transTotal: number; achievementPct: number }[]
+  対象月: string
+  共有口座で使った額の推移: { 月: string; 使った額: number | null }[]
+  対象月の振込合計: number
+  /** 月数を明示しないと AI が期間を取り違える（「直近3ヶ月の平均」と誤記した, 2026-12） */
+  使った額の平均: { 何ヶ月分か: number; 平均額: number | null }
 }
 
 /** account_records から AI要約用の入力を作る（データが無ければ null） */
-export function buildAiSummaryInput(records: AccountRecord[]): AiSummaryInput | null {
-  const { latest, prevPoint, yoyPoint, count, totalTransferred, avgSalaryTotal } = summarize(records)
-  if (!latest) return null
+export function buildAiSummaryInput(records: AccountRecord[], windowSize = 12): AiSummaryInput | null {
   const series = toMonthlySeries(records)
+  const { latest } = summarize(series)
+  if (!latest) return null
+  const st = spendingStats(series, windowSize)
   return {
-    latestMonth: latest.month,
-    count,
-    totalTransferred,
-    avgSalaryTotal,
-    latest: pickForAi(latest),
-    prev: prevPoint ? pickForAi(prevPoint) : null,
-    yoy: yoyPoint ? pickForAi(yoyPoint) : null,
-    recent: series.slice(-6).map(p => ({
-      month: p.month, salaryTotal: p.salaryTotal, transTotal: p.transTotal, achievementPct: round1(p.achievementPct),
-    })),
+    対象月: formatMonthJa(latest.month),
+    共有口座で使った額の推移: series.slice(-windowSize).map(p => ({ 月: formatMonthJa(p.month), 使った額: p.spent })),
+    対象月の振込合計: latest.transTotal,
+    使った額の平均: { 何ヶ月分か: st.counted, 平均額: st.avg },
   }
 }
