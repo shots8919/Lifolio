@@ -2,6 +2,10 @@ import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
 import type { AccountRecord } from '@/types'
 import RecordDetailModal from '@/components/ui/RecordDetailModal'
+import { PERSON_LABEL } from '@/lib/people'
+
+const H = PERSON_LABEL.shota // 夫
+const W = PERSON_LABEL.miyu  // 妻
 
 const fmt = (n: number) => Number(n).toLocaleString('ja-JP')
 const fmtMonth = (ym: string) => {
@@ -38,8 +42,8 @@ export default function DataPage() {
 
   const exportCSV = () => {
     const headers = [
-      '年月', 'SHOTA給料', 'MIYU給料', 'SHOTA控除', 'MIYU控除',
-      '目標残高', '現在残高', 'SHOTA振込', 'MIYU振込', '確定日',
+      '年月', `${H}の給料`, `${W}の給料`, `${H}の控除`, `${W}の控除`,
+      '目標残高', '現在残高', `${H}の振込`, `${W}の振込`, '確定日',
     ]
     const rows = records.map(r => [
       r.month, r.salary_shota, r.salary_miyu,
@@ -97,7 +101,7 @@ export default function DataPage() {
             <table className="w-full">
               <thead>
                 <tr style={{ background: 'var(--subtle)', borderBottom: '1px solid var(--border)' }}>
-                  {['年月', 'SHOTA給料', 'MIYU給料', 'SHOTA控除', 'MIYU控除', '目標残高', '現在残高', 'SHOTA振込', 'MIYU振込', ''].map((h, i) => (
+                  {['年月', `${H}の給料`, `${W}の給料`, `${H}の控除`, `${W}の控除`, '目標残高', '現在残高', `${H}の振込`, `${W}の振込`, ''].map((h, i) => (
                     <th
                       key={i}
                       className="px-4 py-3 text-[11px] font-semibold text-left uppercase tracking-wide whitespace-nowrap"

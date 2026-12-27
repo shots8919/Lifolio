@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { PERSON_LABEL } from '@/lib/people'
 import { supabase } from '@/lib/supabase'
 import { calculateTransfer, type TransferCalcResult } from './transferCalc'
 
@@ -272,7 +273,7 @@ export default function CalculatePage() {
                     borderBottom: activeTab === p ? `2px solid ${pc[p].text}` : '2px solid transparent',
                   }}
                 >
-                  {p.toUpperCase()}
+                  {PERSON_LABEL[p]}
                 </button>
               ))}
             </div>
@@ -393,7 +394,7 @@ export default function CalculatePage() {
               >
                 <div className="flex items-center gap-2 mb-2">
                   <div className="w-2 h-2 rounded-full" style={{ background: pc[p].text }} />
-                  <span className="text-xs font-bold uppercase tracking-wider" style={{ color: pc[p].text }}>{p}</span>
+                  <span className="text-sm font-bold" style={{ color: pc[p].text }}>{PERSON_LABEL[p]}</span>
                 </div>
                 <label className="text-xs" style={{ color: 'var(--muted)' }}>給料（円）</label>
                 <input
@@ -461,8 +462,8 @@ export default function CalculatePage() {
             {/* 比率バー */}
             <div>
               <div className="flex justify-between text-xs font-semibold mb-1.5">
-                <span style={{ color: 'var(--shota)' }}>SHOTA {(result.ratioShota * 100).toFixed(1)}%</span>
-                <span style={{ color: 'var(--miyu)' }}>MIYU {(result.ratioMiyu * 100).toFixed(1)}%</span>
+                <span style={{ color: 'var(--shota)' }}>{PERSON_LABEL.shota} {(result.ratioShota * 100).toFixed(1)}%</span>
+                <span style={{ color: 'var(--miyu)' }}>{PERSON_LABEL.miyu} {(result.ratioMiyu * 100).toFixed(1)}%</span>
               </div>
               <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--miyu-bg)' }}>
                 <div
@@ -484,7 +485,7 @@ export default function CalculatePage() {
                   <div key={p} className="rounded-xl p-4" style={{ background: pc[p].bg, border: `1px solid ${pc[p].bd}` }}>
                     <div className="flex items-center gap-1.5 mb-2">
                       <div className="w-2 h-2 rounded-full" style={{ background: pc[p].text }} />
-                      <span className="text-xs font-bold uppercase tracking-wide" style={{ color: pc[p].text }}>{p}</span>
+                      <span className="text-sm font-bold" style={{ color: pc[p].text }}>{PERSON_LABEL[p]}</span>
                     </div>
                     <div className="text-2xl font-bold font-mono leading-tight" style={{ color: pc[p].text }}>
                       {fmt(trans)}

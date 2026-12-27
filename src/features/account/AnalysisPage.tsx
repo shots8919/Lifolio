@@ -11,6 +11,7 @@
 import { useEffect, useState } from 'react'
 import { FunctionsHttpError } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
+import { PERSON_LABEL } from '@/lib/people'
 import type { AccountRecord } from '@/types'
 import {
   toMonthlySeries,
@@ -80,27 +81,27 @@ function Compare({ label, base, current }: {
   )
 }
 
-/** SHOTA / MIYU の負担割合バー */
+/** 夫／妻の負担割合バー（表示名は PERSON_LABEL） */
 function SplitBar({ p }: { p: MonthlyPoint }) {
   const total = p.transShota + p.transMiyu
   const wShota = total > 0 ? (p.transShota / total) * 100 : 50
   return (
     <div>
       <div className="flex h-2.5 rounded-full overflow-hidden" role="img"
-        aria-label={`SHOTA ${pct(p.shareShota)}、MIYU ${pct(p.shareMiyu)}`}>
+        aria-label={`${PERSON_LABEL.shota} ${pct(p.shareShota)}、${PERSON_LABEL.miyu} ${pct(p.shareMiyu)}`}>
         <div style={{ width: `${wShota}%`, background: 'var(--shota)' }} />
         <div style={{ width: `${100 - wShota}%`, background: 'var(--miyu)' }} />
       </div>
       <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
         <div>
           <span className="inline-block w-2.5 h-2.5 rounded-sm mr-1.5 align-middle" style={{ background: 'var(--shota)' }} />
-          <span style={MUTED}>SHOTA</span>
+          <span style={MUTED}>{PERSON_LABEL.shota}</span>
           <span className="font-mono font-semibold ml-2" style={TEXT}>{yen(p.transShota)}</span>
           <span className="text-xs ml-1" style={MUTED}>（{pct(p.shareShota)}）</span>
         </div>
         <div className="text-right">
           <span className="inline-block w-2.5 h-2.5 rounded-sm mr-1.5 align-middle" style={{ background: 'var(--miyu)' }} />
-          <span style={MUTED}>MIYU</span>
+          <span style={MUTED}>{PERSON_LABEL.miyu}</span>
           <span className="font-mono font-semibold ml-2" style={TEXT}>{yen(p.transMiyu)}</span>
           <span className="text-xs ml-1" style={MUTED}>（{pct(p.shareMiyu)}）</span>
         </div>
@@ -340,10 +341,10 @@ export default function AnalysisPage() {
         <BarChart
           months={chartMonths}
           series={[
-            { label: 'SHOTA', color: 'var(--shota)', values: chartSlice.map(p => p.salaryShota) },
-            { label: 'MIYU', color: 'var(--miyu)', values: chartSlice.map(p => p.salaryMiyu) },
+            { label: PERSON_LABEL.shota, color: 'var(--shota)', values: chartSlice.map(p => p.salaryShota) },
+            { label: PERSON_LABEL.miyu, color: 'var(--miyu)', values: chartSlice.map(p => p.salaryMiyu) },
           ]}
-          ariaLabel={`給料（額面）の推移（直近${chartSlice.length}ヶ月）。SHOTA と MIYU`}
+          ariaLabel={`給料（額面）の推移（直近${chartSlice.length}ヶ月）。${PERSON_LABEL.shota}と${PERSON_LABEL.miyu}`}
         />
       </Card>
 
@@ -360,8 +361,8 @@ export default function AnalysisPage() {
                 <th scope="col" className="px-4 py-2.5 text-xs font-semibold text-left whitespace-nowrap" style={MUTED}>年月</th>
                 <th scope="col" className="px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>使った額</th>
                 <th scope="col" className="px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>振込合計</th>
-                <th scope="col" className="hidden sm:table-cell px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>SHOTA振込</th>
-                <th scope="col" className="hidden sm:table-cell px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>MIYU振込</th>
+                <th scope="col" className="hidden sm:table-cell px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>{PERSON_LABEL.shota}の振込</th>
+                <th scope="col" className="hidden sm:table-cell px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>{PERSON_LABEL.miyu}の振込</th>
                 <th scope="col" className="hidden md:table-cell px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>給料合計</th>
                 <th scope="col" className="hidden md:table-cell px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>控除合計</th>
               </tr>
