@@ -1,21 +1,50 @@
 # S5.1 Runbook ── 家計AI要約（Gemini / Supabase Edge Function）
 
-> 目的: 家計分析ページの「✨ AI要約」を有効化する。
+> 目的: 家計分析ページの「AIによる文章まとめ」を有効化する（任意機能）。
 > **APIキーはサーバ（Edge Function の Secret）に置き、クライアントに露出させない。**
 > このFunctionは**DBに触れない**（集計値→文章の変換のみ）。本番DBは変更しない。
-> 未デプロイでも分析ページは正常動作する（AI要約カードが「未設定」表示になるだけ）。
+> 既定では AI カード自体を表示しない（`VITE_ENABLE_AI_SUMMARY=true` のときだけ表示）。
+> 未デプロイでも分析ページは正常動作する。
 
 ---
 
 ## 構成
 ```
 ブラウザ（分析ページ）
-  └─ supabase.functions.invoke('finance-summary', { input: 集計値 })
+  └─ supabase.functions.invoke('finance-summary', { input: 使った額の推移（最小限） })
         └─ Edge Function finance-summary（Deno）
               └─ Gemini API（キーは Secret GEMINI_API_KEY）→ 要約テキスト
 ```
 - 関数コード: `supabase/functions/finance-summary/index.ts`
-- クライアント: `src/features/account/AnalysisPage.tsx`（AI要約カード）
+- クライアント: `src/features/account/AnalysisPage.tsx`（AiSummaryCard）
+- 入力の生成: `src/features/account/financeAnalytics.ts` の `buildAiSummaryInput`
+
+## 送るデータ（2026-12-28 UIレビューで最小化）
+```json
+{
+  "対象月": "2026年11月",
+  "共有口座で使った額の推移": [{ "月": "2025年12月", "使った額": 39000 }, ...直近12ヶ月],
+  "対象月の振込合計": 34000,
+  "使った額の平均": { "何ヶ月分か": 12, "平均額": 42667 }
+}
+```
+- **送らないもの**: 給料・控除・残高・氏名（SHOTA/MIYU）・ユーザーID。
+- キーを日本語にしているのは、旧版で AI が `transTotal` 等の英語キーを本文に書き写したため。
+- 平均は「何ヶ月分か」を明示する（無いと「直近3ヶ月の平均」と誤記した）。
+
+## Gemini 規約メモ（2026-12-28 確認・利用可否はユーザー判断待ち）
+出典: https://aistudio.google.com/docs/terms （Effective March 23, 2026）
+- 無料枠（Unpaid Services）: 送信内容と応答は Google の製品改善に使われ、人間のレビュアーが読むことがある。
+  規約本文: *"Do not submit sensitive, confidential, or personal information to the Unpaid Services."*
+  無料枠でのオプトアウト手段は無い。
+- 有料枠（Cloud Billing 有効）: プロンプト・応答を製品改善に使わない（不正利用検知のための限定的なログのみ）。
+- 上記の最小化後も「世帯の月ごとの支出額」は個人に関する情報に当たりうる。
+  → 有効化するかは「AIなし（テンプレ文のみ）／無料枠で最小データ／有料枠」からユーザーが選ぶ。
+
+## フラグ
+| 変数 | 既定 | 意味 |
+|---|---|---|
+| `VITE_ENABLE_AI_SUMMARY` | `false` | `true` のときだけ AI カードを表示。本番は GitHub Actions 側で設定する |
 
 ---
 
@@ -71,8 +100,9 @@ supabase functions deploy finance-summary --use-api
 
 ## 動作確認
 1. アプリの `共有口座管理 › 家計分析` を開く。
-2. 「✨ AI要約」の **[AIに要約を依頼]** を押す。
-3. 数秒で最新月の要約（給料/振込/目標到達率と前月比＋「日々の支出は未記録」注記）が表示されればOK。
+2. 「AIによる文章まとめ」の **[まとめを作る]** を押す（カードが無ければ `VITE_ENABLE_AI_SUMMARY` を確認）。
+3. 数秒で2〜3文のまとめ（使った額と、前月・直近平均との比較）が表示されればOK。
+   英語の項目名（transTotal 等）や助言・評価が含まれていないことも確認する。
 
 CLIからの単体テスト（任意）:
 ```bash
@@ -80,7 +110,7 @@ curl -i -X POST \
   "https://daxobewnunuofkxrkmri.supabase.co/functions/v1/finance-summary" \
   -H "Authorization: Bearer <SUPABASE_ANON_KEY>" \
   -H "content-type: application/json" \
-  -d '{"input":{"latestMonth":"2026-06","count":6,"totalTransferred":203000,"avgSalaryTotal":528000,"latest":{"salaryTotal":550000,"deductTotal":30000,"netTotal":520000,"transTotal":21000,"targetBalance":120000,"currentBalance":99000,"achievementPct":82.5},"prev":{"salaryTotal":535000,"deductTotal":29000,"netTotal":506000,"transTotal":25000,"targetBalance":120000,"currentBalance":95000,"achievementPct":79.2},"yoy":null,"recent":[]}}'
+  -d '{"input":{"対象月":"2026年6月","共有口座で使った額の推移":[{"月":"2026年5月","使った額":49000},{"月":"2026年6月","使った額":62000}],"対象月の振込合計":62000,"使った額の平均":{"何ヶ月分か":2,"平均額":55500}}}'
 ```
 
 ---
@@ -93,5 +123,6 @@ curl -i -X POST \
 ## 完了条件
 - [ ] `supabase functions deploy finance-summary --use-api` 成功
 - [ ] `GEMINI_API_KEY` を Secret 設定
-- [ ] 分析ページの「AIに要約を依頼」で要約が表示される
+- [ ] 規約を踏まえた利用方針をユーザーが決定（AIなし／無料枠／有料枠）
+- [ ] 分析ページの「まとめを作る」で文章が表示される（ローカルでは 2026-12-28 確認済み）
 - [ ] 本番DB（テーブル/RLS/データ）は無変更のまま

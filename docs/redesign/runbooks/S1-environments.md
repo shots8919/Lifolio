@@ -111,10 +111,10 @@ supabase db push        # ⚠ 事前にS0バックアップ・変更内容レビ
 ## 完了条件（Doneの定義）
 - [x] Supabase CLI を導入した（v2.116.0 / `~/.local/bin`）
 - [x] `supabase init` で `config.toml` を生成しコミットした
-- [ ] Docker Desktop を導入し WSL統合を有効化した（`docker ps` が通る）
-- [ ] `supabase start` でローカルスタックが起動する
-- [ ] `supabase db reset` で 0001 マイグレーション + seed が適用される
-- [ ] `.env.local` 経由で Web がローカルSupabaseに接続し、`dev/dev1234` でログインできる
+- [x] Docker Desktop を導入し WSL統合を有効化した（`docker ps` が通る）
+- [x] `supabase start` でローカルスタックが起動する（`-x vector,logflare,imgproxy`）
+- [x] `supabase db reset` で 0001 マイグレーション + seed が適用される
+- [x] `.env.local` 経由で Web がローカルSupabaseに接続し、`dev/dev1234` でログインできる（2026-12-28）
 - [ ] Dev用 Supabase プロジェクトを作成し `supabase db push` で 0001 を適用できる
 - [ ] 本番には一切 push していない（変更していない）
 
