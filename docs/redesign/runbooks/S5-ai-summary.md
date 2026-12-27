@@ -32,19 +32,19 @@
 - キーを日本語にしているのは、旧版で AI が `transTotal` 等の英語キーを本文に書き写したため。
 - 平均は「何ヶ月分か」を明示する（無いと「直近3ヶ月の平均」と誤記した）。
 
-## Gemini 規約メモ（2026-12-28 確認・利用可否はユーザー判断待ち）
+## Gemini 規約メモ（2026-12-28 確認）
 出典: https://aistudio.google.com/docs/terms （Effective March 23, 2026）
 - 無料枠（Unpaid Services）: 送信内容と応答は Google の製品改善に使われ、人間のレビュアーが読むことがある。
   規約本文: *"Do not submit sensitive, confidential, or personal information to the Unpaid Services."*
   無料枠でのオプトアウト手段は無い。
 - 有料枠（Cloud Billing 有効）: プロンプト・応答を製品改善に使わない（不正利用検知のための限定的なログのみ）。
 - 上記の最小化後も「世帯の月ごとの支出額」は個人に関する情報に当たりうる。
-  → 有効化するかは「AIなし（テンプレ文のみ）／無料枠で最小データ／有料枠」からユーザーが選ぶ。
+  → **ユーザー決定（2026-12-28）: 無料枠＋最小データで有効化する**（金額のみで名前等は送らないため）。
 
 ## フラグ
 | 変数 | 既定 | 意味 |
 |---|---|---|
-| `VITE_ENABLE_AI_SUMMARY` | `false` | `true` のときだけ AI カードを表示。本番は GitHub Actions 側で設定する |
+| `VITE_ENABLE_AI_SUMMARY` | `false` | `true` のときだけ AI カードを表示。本番は `.github/workflows/deploy.yml` で `'true'` に設定済み（main マージ時に反映。Edge Function のデプロイと同時に行う） |
 
 ---
 
@@ -123,6 +123,6 @@ curl -i -X POST \
 ## 完了条件
 - [ ] `supabase functions deploy finance-summary --use-api` 成功
 - [ ] `GEMINI_API_KEY` を Secret 設定
-- [ ] 規約を踏まえた利用方針をユーザーが決定（AIなし／無料枠／有料枠）
+- [x] 規約を踏まえた利用方針をユーザーが決定 → 無料枠＋最小データ（2026-12-28）
 - [ ] 分析ページの「まとめを作る」で文章が表示される（ローカルでは 2026-12-28 確認済み）
 - [ ] 本番DB（テーブル/RLS/データ）は無変更のまま

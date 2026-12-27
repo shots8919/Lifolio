@@ -37,6 +37,9 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          # 家計分析のAIまとめを表示（2026-12-28 ユーザー決定: 無料枠＋最小データ）。
+          # 本番では Edge Function finance-summary のデプロイと同時に反映すること。
+          VITE_ENABLE_AI_SUMMARY: 'true'
         run: npm run build
 
       - uses: actions/configure-pages@v5
