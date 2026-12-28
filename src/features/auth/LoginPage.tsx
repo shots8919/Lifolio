@@ -1,9 +1,15 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { supabase } from '@/lib/supabase'
-import { sha256 } from '@/lib/crypto'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '@/stores/authStore'
 import NekoIcon from '@/components/ui/NekoIcon'
+
+/** ログイン後の戻り先。アプリ内のパスだけを許す（外部URLや /login 自身は使わない） */
+function returnPath(state: unknown): string {
+  const from = (state as { from?: unknown } | null)?.from
+  return typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') && !from.startsWith('/login')
+    ? from
+    : '/'
+}
 
 export default function LoginPage() {
   const [username, setUsername] = useState('')
@@ -12,13 +18,15 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false)
   const [shake, setShake] = useState(false)
   const navigate = useNavigate()
-  const isAuthenticated = useAuthStore(s => s.isAuthenticated)
-  const login = useAuthStore(s => s.login)
+  const location = useLocation()
+  const status = useAuthStore(s => s.status)
+  const storeError = useAuthStore(s => s.error)
+  const signIn = useAuthStore(s => s.signIn)
   const usernameRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (isAuthenticated) navigate('/', { replace: true })
-  }, [isAuthenticated, navigate])
+    if (status === 'signedIn') navigate(returnPath(location.state), { replace: true })
+  }, [status, navigate, location.state])
 
   useEffect(() => {
     usernameRef.current?.focus()
@@ -29,32 +37,14 @@ export default function LoginPage() {
     if (!username || !password) return
     setLoading(true)
     setError('')
-    try {
-      const { data, error: fetchError } = await supabase
-        .from('app_settings')
-        .select('value')
-        .eq('key', 'auth_hash')
-        .single()
-
-      if (fetchError || !data) {
-        throw new Error('認証情報の取得に失敗しました。Supabaseの設定を確認してください。')
-      }
-
-      const inputHash = await sha256(`${username}:${password}`)
-      if (inputHash === data.value) {
-        login(username)
-        navigate('/', { replace: true })
-      } else {
-        setError('ユーザー名またはパスワードが正しくありません')
-        setPassword('')
-        triggerShake()
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '予期せぬエラーが発生しました')
+    const message = await signIn(username, password)
+    setLoading(false)
+    if (message) {
+      setError(message)
+      setPassword('')
       triggerShake()
-    } finally {
-      setLoading(false)
     }
+    // 成功時は status が signedIn になり、上の useEffect で元のページへ移動する
   }
 
   const triggerShake = () => {
@@ -100,6 +90,8 @@ export default function LoginPage() {
               className="w-full h-10 px-3 rounded-lg text-sm outline-none transition-colors"
               style={{ border: '1px solid var(--border)', color: 'var(--text)', background: 'var(--surface)' }}
               autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
               disabled={loading}
             />
           </div>
@@ -118,13 +110,13 @@ export default function LoginPage() {
             />
           </div>
 
-          {error && (
-            <p className="text-xs font-medium" style={{ color: 'var(--danger)' }}>{error}</p>
+          {(error || storeError) && (
+            <p role="alert" className="text-xs font-medium" style={{ color: 'var(--danger)' }}>{error || storeError}</p>
           )}
 
           <button
             type="submit"
-            disabled={loading || !username || !password}
+            disabled={loading || status === 'loading' || !username || !password}
             className="w-full h-10 rounded-lg text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50 mt-2"
             style={{ background: 'var(--shota)' }}
           >

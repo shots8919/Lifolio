@@ -6,8 +6,9 @@
 //
 // このFunctionはDBに触れない（純粋な「数値→文章」変換）。AIには「与えられた数値の事実のみ。
 // 助言・評価・推測はしない」と指示する。
-// anon key は配布JSに含まれ誰でも呼べるため、入力は sanitizeInput で「決まった項目の数値と
-// 月表記だけ」に組み直す（任意の文章を Gemini に中継させない／名前などを送らせない）。
+// 呼べるのはログイン中で世帯に登録されている人だけ（isHouseholdMember。anon key だけでは 401）。
+// それでも入力は sanitizeInput で「決まった項目の数値と月表記だけ」に組み直す
+// （任意の文章を Gemini に中継させない／名前などを送らせない）。
 //
 // デプロイ手順は docs/redesign/runbooks/S5-ai-summary.md を参照。
 // 実行環境は Deno（フロントの tsc/eslint 対象外）。
@@ -121,10 +122,33 @@ function buildPrompt(input: unknown): string {
   ].join('\n')
 }
 
+// 呼び出し元のトークンで current_household_id()（0002 で作成）を呼び、世帯IDが返るかで判定する。
+// トークンの検証は PostgREST が行う。anon key・期限切れ・世帯未登録のユーザーはすべて false。
+async function isHouseholdMember(req: Request): Promise<boolean> {
+  const authorization = req.headers.get('authorization') ?? ''
+  // @ts-ignore Deno.env は実行環境で提供される（SUPABASE_URL / SUPABASE_ANON_KEY は自動で入る）
+  const url = Deno.env.get('SUPABASE_URL'), anonKey = Deno.env.get('SUPABASE_ANON_KEY')
+  if (!authorization.startsWith('Bearer ') || !url || !anonKey) return false
+  const res = await fetch(`${url}/rest/v1/rpc/current_household_id`, {
+    method: 'POST',
+    headers: { apikey: anonKey, authorization, 'content-type': 'application/json' },
+    body: '{}',
+  })
+  if (!res.ok) return false
+  const householdId = await res.json()
+  return typeof householdId === 'string' && householdId.length > 0
+}
+
 // @ts-ignore Deno はEdge Function実行環境で提供される
 Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
+
+  try {
+    if (!(await isHouseholdMember(req))) return json({ error: 'ログインが必要です' }, 401)
+  } catch {
+    return json({ error: 'ログイン状態を確認できませんでした' }, 502)
+  }
 
   // @ts-ignore Deno.env は実行環境で提供される
   const apiKey = Deno.env.get('GEMINI_API_KEY')

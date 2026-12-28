@@ -9,10 +9,10 @@ export default function AppLayout() {
 
   return (
     <div className="flex h-screen overflow-hidden">
-      {/* モバイル用オーバーレイ */}
+      {/* モバイル用オーバーレイ。開いたサイドバー（z-50）とともにボトムナビ（z-40）より前面に出す */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-20 lg:hidden"
+          className="fixed inset-0 z-[45] lg:hidden"
           style={{ background: 'rgba(0,0,0,0.5)' }}
           onClick={() => setSidebarOpen(false)}
         />
@@ -28,14 +28,14 @@ export default function AppLayout() {
 
         {/* ページコンテンツ */}
         <main className="flex-1 overflow-y-auto" style={{ background: 'var(--bg)' }}>
-          {/* lg未満ではボトムナビ分の余白を確保 */}
-          <div className="p-4 pb-20 lg:p-6 lg:pb-20 max-w-4xl mx-auto">
+          {/* lg未満ではボトムナビ分の余白を確保（lg以上はボトムナビを出さない） */}
+          <div className="p-4 pb-20 lg:p-6 max-w-4xl mx-auto">
             <Outlet />
           </div>
         </main>
       </div>
 
-      {/* ボトムナビゲーション（モバイル固定） */}
+      {/* ボトムナビゲーション（lg未満のみ表示） */}
       <BottomNav />
     </div>
   )

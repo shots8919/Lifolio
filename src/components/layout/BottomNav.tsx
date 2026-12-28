@@ -104,7 +104,7 @@ export default function BottomNav() {
 
   return (
     <nav
-      className="fixed bottom-0 left-0 right-0 z-40"
+      className="fixed bottom-0 left-0 right-0 z-40 lg:hidden"
       style={{
         background: 'var(--surface)',
         borderTop: '1px solid var(--border)',

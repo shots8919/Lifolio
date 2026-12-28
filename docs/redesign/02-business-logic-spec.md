@@ -102,6 +102,8 @@
 
 ## G. 認証フロー（現状）
 
+> **S4 で Supabase Auth と世帯単位の RLS に置き換え**（ローカル検証済み・本番反映は `runbooks/S4-auth-rls.md` の手順で）。以下は置き換え前の仕様。
+
 1. `LoginPage`: `app_settings.auth_hash` を取得し、`sha256("username:password")` と**クライアント側で比較**。
 2. 一致 → `authStore.login(username)`（`isAuthenticated=true` を localStorage 永続化）。
 3. `ProtectedRoute` は `isAuthenticated` のみで判定（サーバ検証なし）。

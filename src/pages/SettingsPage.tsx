@@ -1,8 +1,16 @@
 import { useState } from 'react'
+import type { AuthError } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
-import { sha256 } from '@/lib/crypto'
+import { MIN_PASSWORD_LENGTH } from '@/lib/auth'
 import { useAuthStore } from '@/stores/authStore'
 import { useMealStore } from '@/stores/mealStore'
+
+function authErrorMessage(error: AuthError): string {
+  if (error.code === 'same_password') return '新しいパスワードが現在のものと同じです'
+  if (error.code === 'weak_password') return '新しいパスワードが短すぎるか、推測されやすいものです'
+  if (error.status === 429) return '試行回数が多すぎます。しばらく待ってからお試しください'
+  return 'パスワードを変更できませんでした。通信状況を確認して、もう一度お試しください'
+}
 
 export default function SettingsPage() {
   const username = useAuthStore(s => s.username)
@@ -66,40 +74,29 @@ export default function SettingsPage() {
       showToast('新しいパスワードが一致しません', true)
       return
     }
-    if (newPassword.length < 4) {
-      showToast('新しいパスワードは4文字以上で入力してください', true)
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      showToast(`新しいパスワードは${MIN_PASSWORD_LENGTH}文字以上で入力してください`, true)
       return
     }
-    if (!username) {
-      showToast('セッションが古いため変更できません。再ログインしてください', true)
+    if (newPassword === currentPassword) {
+      showToast('新しいパスワードが現在のものと同じです', true)
       return
     }
 
     setLoading(true)
     try {
-      const { data, error: fetchError } = await supabase
-        .from('app_settings')
-        .select('value')
-        .eq('key', 'auth_hash')
-        .single()
+      const { data: { session } } = await supabase.auth.getSession()
+      const email = session?.user.email
+      if (!email) throw new Error('ログイン情報が見つかりません。ログインし直してください')
 
-      if (fetchError || !data) {
-        throw new Error('認証情報の取得に失敗しました')
+      // 本人確認: 現在のパスワードでログインし直せるかを確かめてから変更する
+      const { error: verifyError } = await supabase.auth.signInWithPassword({ email, password: currentPassword })
+      if (verifyError) {
+        throw new Error(verifyError.status === 400 ? '現在のパスワードが正しくありません' : authErrorMessage(verifyError))
       }
 
-      const currentHash = await sha256(`${username}:${currentPassword}`)
-      if (currentHash !== data.value) {
-        showToast('現在のパスワードが正しくありません', true)
-        return
-      }
-
-      const newHash = await sha256(`${username}:${newPassword}`)
-      const { error: updateError } = await supabase
-        .from('app_settings')
-        .update({ value: newHash })
-        .eq('key', 'auth_hash')
-
-      if (updateError) throw new Error('パスワードの更新に失敗しました')
+      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword })
+      if (updateError) throw new Error(authErrorMessage(updateError))
 
       showToast('パスワードを変更しました')
       setCurrentPassword('')
@@ -222,6 +219,11 @@ export default function SettingsPage() {
       <div className="rounded-xl" style={cardStyle}>
         <div className="px-5 py-4" style={{ borderBottom: '1px solid var(--border)' }}>
           <span className="text-sm font-semibold" style={{ color: 'var(--text)' }}>パスワード変更</span>
+          {username && (
+            <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+              ログイン中のユーザー（{username}）のパスワードを変更します
+            </p>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
@@ -253,6 +255,7 @@ export default function SettingsPage() {
               autoComplete="new-password"
               disabled={loading}
             />
+            <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>{MIN_PASSWORD_LENGTH}文字以上</p>
           </div>
 
           <div>

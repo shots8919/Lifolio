@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { NavLink } from 'react-router-dom'
 import { useAuthStore } from '@/stores/authStore'
+import { PERSON_LABEL } from '@/lib/people'
 import NekoIcon from '@/components/ui/NekoIcon'
 
 interface SidebarProps {
@@ -9,16 +10,17 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ isOpen, onClose }: SidebarProps) {
-  const navigate = useNavigate()
-  const logout = useAuthStore(s => s.logout)
+  const signOut = useAuthStore(s => s.signOut)
+  const username = useAuthStore(s => s.username)
+  const personKey = useAuthStore(s => s.personKey)
   const [accountOpen, setAccountOpen] = useState(true)
   const [mealOpen, setMealOpen] = useState(true)
 
-  const handleLogout = () => {
-    if (window.confirm('ログアウトしますか？')) {
-      logout()
-      navigate('/login', { replace: true })
-    }
+  const handleLogout = async () => {
+    if (!window.confirm('ログアウトしますか？')) return
+    await signOut()
+    // 画面に読み込んだデータ（献立など）をメモリから確実に消すため、ページごと読み直す
+    window.location.replace(`${import.meta.env.BASE_URL}login`)
   }
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
@@ -38,7 +40,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
   return (
     <aside
       className={`
-        fixed lg:static inset-y-0 left-0 z-30
+        fixed lg:static inset-y-0 left-0 z-50
         w-[220px] flex-shrink-0 flex flex-col
         transition-transform duration-300 ease-in-out
         ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
@@ -163,8 +165,13 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
         </div>
       </nav>
 
-      {/* 設定 + ログアウト */}
+      {/* ログイン中の人 + 設定 + ログアウト */}
       <div className="p-3 flex-shrink-0 space-y-0.5" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+        {personKey && (
+          <p className="px-3 pb-1.5 text-[12px] truncate" style={{ color: 'var(--nav-muted)' }}>
+            {PERSON_LABEL[personKey]}（{username}）でログイン中
+          </p>
+        )}
         <NavLink
           to="/settings"
           className={linkClass}

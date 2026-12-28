@@ -272,7 +272,9 @@ function AiSummaryCard({ records }: { records: AccountRecord[] }) {
         status: 'error',
         message: status === 404
           ? 'AIまとめは準備中です（サーバー側の設定がまだ完了していません）。'
-          : 'AIまとめを作成できませんでした。少し時間をおいて、もう一度お試しください。',
+          : status === 401
+            ? 'ログインの有効期限が切れた可能性があります。ログインし直してから、もう一度お試しください。'
+            : 'AIまとめを作成できませんでした。少し時間をおいて、もう一度お試しください。',
         detail: serverError ?? payload?.error ?? error?.message ?? '応答が空でした',
       })
       return

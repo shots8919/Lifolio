@@ -90,7 +90,8 @@ npm install && npm run dev
 # もしくは Docker:
 docker compose -f docker-compose.dev.yml up
 ```
-ローカルログイン: **ユーザー名 `dev` / パスワード `dev1234`**（seedで投入済み）。
+ローカルログイン（seedで投入済み・パスワードはすべて `dev12345`）: **`dev-otto`（夫）/ `dev-tsuma`（妻）**、別世帯の確認用に `dev-other`。
+（S4 以前は `dev` / `dev1234`。詳細は `runbooks/S4-auth-rls.md`）
 
 ---
 
