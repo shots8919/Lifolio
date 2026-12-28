@@ -2,6 +2,10 @@ import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
 import type { AccountRecord } from '@/types'
 import RecordDetailModal from '@/components/ui/RecordDetailModal'
+import { PERSON_LABEL } from '@/lib/people'
+
+const H = PERSON_LABEL.shota // 夫
+const W = PERSON_LABEL.miyu  // 妻
 
 const fmt = (n: number) => Number(n).toLocaleString('ja-JP')
 const fmtMonth = (ym: string) => {
@@ -14,12 +18,8 @@ export default function DataPage() {
   const [loading, setLoading] = useState(true)
   const [detailRecord, setDetailRecord] = useState<AccountRecord | null>(null)
 
-  useEffect(() => {
-    void loadRecords()
-  }, [])
-
   const loadRecords = async () => {
-    setLoading(true)
+    // loading は初期値 true。この関数はマウント時のみ呼ばれるため冒頭の setLoading(true) は不要。
     const { data } = await supabase
       .from('account_records')
       .select('*')
@@ -27,6 +27,12 @@ export default function DataPage() {
     if (data) setRecords(data as AccountRecord[])
     setLoading(false)
   }
+
+  useEffect(() => {
+    // マウント時に一度だけ取得する意図的なパターン（レンダーループではない）
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadRecords()
+  }, [])
 
   const deleteRecord = async (id: string, month: string) => {
     if (!window.confirm(`${fmtMonth(month)} のデータを削除しますか？`)) return
@@ -36,8 +42,8 @@ export default function DataPage() {
 
   const exportCSV = () => {
     const headers = [
-      '年月', 'SHOTA給料', 'MIYU給料', 'SHOTA控除', 'MIYU控除',
-      '目標残高', '現在残高', 'SHOTA振込', 'MIYU振込', '確定日',
+      '年月', `${H}の給料`, `${W}の給料`, `${H}の控除`, `${W}の控除`,
+      '目標残高', '現在残高', `${H}の振込`, `${W}の振込`, '確定日',
     ]
     const rows = records.map(r => [
       r.month, r.salary_shota, r.salary_miyu,
@@ -95,7 +101,7 @@ export default function DataPage() {
             <table className="w-full">
               <thead>
                 <tr style={{ background: 'var(--subtle)', borderBottom: '1px solid var(--border)' }}>
-                  {['年月', 'SHOTA給料', 'MIYU給料', 'SHOTA控除', 'MIYU控除', '目標残高', '現在残高', 'SHOTA振込', 'MIYU振込', ''].map((h, i) => (
+                  {['年月', `${H}の給料`, `${W}の給料`, `${H}の控除`, `${W}の控除`, '目標残高', '現在残高', `${H}の振込`, `${W}の振込`, ''].map((h, i) => (
                     <th
                       key={i}
                       className="px-4 py-3 text-[11px] font-semibold text-left uppercase tracking-wide whitespace-nowrap"

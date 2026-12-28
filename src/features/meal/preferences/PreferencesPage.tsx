@@ -6,10 +6,11 @@ import {
   type PreferenceType,
   type PreferenceCategory,
 } from '@/types/meal'
+import { PERSON_LABEL } from '@/lib/people'
 
-const PERSON_LABELS: Record<PreferencePerson, { label: string; color: string; bg: string; bd: string }> = {
-  shota: { label: 'Shota', color: 'var(--shota)', bg: 'var(--shota-bg)', bd: 'var(--shota-bd)' },
-  miyu:  { label: 'Miyu',  color: 'var(--miyu)',  bg: 'var(--miyu-bg)',  bd: 'var(--miyu-bd)'  },
+const PERSON_THEME: Record<PreferencePerson, { label: string; color: string; bg: string; bd: string }> = {
+  shota: { label: PERSON_LABEL.shota, color: 'var(--shota)', bg: 'var(--shota-bg)', bd: 'var(--shota-bd)' },
+  miyu:  { label: PERSON_LABEL.miyu, color: 'var(--miyu)',  bg: 'var(--miyu-bg)',  bd: 'var(--miyu-bd)'  },
 }
 
 const TYPE_LABELS: { value: PreferenceType; label: string; emoji: string }[] = [
@@ -31,7 +32,7 @@ interface PersonCardProps {
 }
 
 function PersonCard({ person }: PersonCardProps) {
-  const theme = PERSON_LABELS[person]
+  const theme = PERSON_THEME[person]
   const preferences = useMealStore(s => s.preferences)
   const addPreference = useMealStore(s => s.addPreference)
   const deletePreference = useMealStore(s => s.deletePreference)
@@ -95,7 +96,7 @@ function PersonCard({ person }: PersonCardProps) {
           {theme.label[0]}
         </div>
         <span className="font-semibold text-sm" style={{ color: theme.color }}>
-          {theme.label}
+          {theme.label}の好み
         </span>
       </div>
 

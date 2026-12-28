@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
+import { PERSON_LABEL } from '@/lib/people'
 import { supabase } from '@/lib/supabase'
-import type { DeductItem } from '@/types'
+import { calculateTransfer, type TransferCalcResult } from './transferCalc'
 
 // ─── ローカル型定義 ───────────────────────────────────
 interface OtherItem { desc: string; amount: string }
@@ -20,15 +21,8 @@ interface FormState {
   salaryMiyu: string
   currentBalance: string
 }
-interface CalcResult {
-  topUp: number; target: number; currentBal: number
-  salaryShota: number; salaryMiyu: number
-  shotaDeduct: number; miyuDeduct: number
-  shotaDeductItems: DeductItem[]; miyuDeductItems: DeductItem[]
-  netShota: number; netMiyu: number
-  ratioShota: number; ratioMiyu: number
-  transShota: number; transMiyu: number
-}
+// 計算結果の型は transferCalc.ts に集約（保護対象ロジックの単一の出所）
+type CalcResult = TransferCalcResult
 
 // ─── ヘルパー ─────────────────────────────────────────
 const getCurrentMonth = () => {
@@ -127,22 +121,7 @@ export default function CalculatePage() {
     setSettingsSaving(false)
   }
 
-  // ─── 控除計算 ───────────────────────────────────────
-  const calcDeductDetail = (person: 'shota' | 'miyu') => {
-    const p = settings[person]
-    const items: DeductItem[] = []
-    if (p.rentCheck) { const a = Number(p.rent) || 0; if (a) items.push({ label: '家賃補助', amount: a }) }
-    if (p.transCheck) { const a = Number(p.trans) || 0; if (a) items.push({ label: '交通費', amount: a }) }
-    if (p.otherCheck) {
-      p.others.forEach(o => {
-        const a = Number(o.amount) || 0
-        if (a) items.push({ label: o.desc || 'その他', amount: a })
-      })
-    }
-    return { total: items.reduce((s, i) => s + i.amount, 0), items }
-  }
-
-  // ─── 計算実行 ───────────────────────────────────────
+  // ─── 計算実行（数式は transferCalc.ts に集約・テストで凍結） ─────
   const calculate = () => {
     const target = Number(settings.targetBalance)
     const salaryShota = Number(form.salaryShota)
@@ -153,30 +132,22 @@ export default function CalculatePage() {
     if (!salaryShota || !salaryMiyu) { showToast('二人の給料を入力してください'); return }
     if (!form.month) { showToast('対象年月を選択してください'); return }
 
-    const shotaDetail = calcDeductDetail('shota')
-    const miyuDetail = calcDeductDetail('miyu')
-    const netShota = salaryShota - shotaDetail.total
-    const netMiyu = salaryMiyu - miyuDetail.total
-
-    if (netShota <= 0 || netMiyu <= 0) { showToast('控除後の給料が0以下になっています'); return }
-
-    const total = netShota + netMiyu
-    const ratioShota = netShota / total
-    const ratioMiyu = netMiyu / total
-    const topUp = target - currentBal
-
-    if (topUp <= 0) { showToast(`口座残高が目標を ${fmt(-topUp)} 円上回っています — 振込不要`); return }
-
-    const transShota = Math.round(topUp * ratioShota)
-    const transMiyu = topUp - transShota
-
-    setResult({
-      topUp, target, currentBal,
-      salaryShota, salaryMiyu,
-      shotaDeduct: shotaDetail.total, miyuDeduct: miyuDetail.total,
-      shotaDeductItems: shotaDetail.items, miyuDeductItems: miyuDetail.items,
-      netShota, netMiyu, ratioShota, ratioMiyu, transShota, transMiyu,
+    const outcome = calculateTransfer({
+      targetBalance: target,
+      currentBalance: currentBal,
+      salaryShota,
+      salaryMiyu,
+      shota: settings.shota,
+      miyu: settings.miyu,
     })
+
+    if (!outcome.ok) {
+      if (outcome.reason === 'nonPositiveNet') { showToast('控除後の給料が0以下になっています'); return }
+      showToast(`口座残高が目標を ${fmt(outcome.overage)} 円上回っています — 振込不要`)
+      return
+    }
+
+    setResult(outcome.result)
   }
 
   // ─── 確定・保存 ─────────────────────────────────────
@@ -302,7 +273,7 @@ export default function CalculatePage() {
                     borderBottom: activeTab === p ? `2px solid ${pc[p].text}` : '2px solid transparent',
                   }}
                 >
-                  {p.toUpperCase()}
+                  {PERSON_LABEL[p]}
                 </button>
               ))}
             </div>
@@ -423,7 +394,7 @@ export default function CalculatePage() {
               >
                 <div className="flex items-center gap-2 mb-2">
                   <div className="w-2 h-2 rounded-full" style={{ background: pc[p].text }} />
-                  <span className="text-xs font-bold uppercase tracking-wider" style={{ color: pc[p].text }}>{p}</span>
+                  <span className="text-sm font-bold" style={{ color: pc[p].text }}>{PERSON_LABEL[p]}</span>
                 </div>
                 <label className="text-xs" style={{ color: 'var(--muted)' }}>給料（円）</label>
                 <input
@@ -491,8 +462,8 @@ export default function CalculatePage() {
             {/* 比率バー */}
             <div>
               <div className="flex justify-between text-xs font-semibold mb-1.5">
-                <span style={{ color: 'var(--shota)' }}>SHOTA {(result.ratioShota * 100).toFixed(1)}%</span>
-                <span style={{ color: 'var(--miyu)' }}>MIYU {(result.ratioMiyu * 100).toFixed(1)}%</span>
+                <span style={{ color: 'var(--shota)' }}>{PERSON_LABEL.shota} {(result.ratioShota * 100).toFixed(1)}%</span>
+                <span style={{ color: 'var(--miyu)' }}>{PERSON_LABEL.miyu} {(result.ratioMiyu * 100).toFixed(1)}%</span>
               </div>
               <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--miyu-bg)' }}>
                 <div
@@ -514,7 +485,7 @@ export default function CalculatePage() {
                   <div key={p} className="rounded-xl p-4" style={{ background: pc[p].bg, border: `1px solid ${pc[p].bd}` }}>
                     <div className="flex items-center gap-1.5 mb-2">
                       <div className="w-2 h-2 rounded-full" style={{ background: pc[p].text }} />
-                      <span className="text-xs font-bold uppercase tracking-wide" style={{ color: pc[p].text }}>{p}</span>
+                      <span className="text-sm font-bold" style={{ color: pc[p].text }}>{PERSON_LABEL[p]}</span>
                     </div>
                     <div className="text-2xl font-bold font-mono leading-tight" style={{ color: pc[p].text }}>
                       {fmt(trans)}

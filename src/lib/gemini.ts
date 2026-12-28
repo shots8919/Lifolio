@@ -1,4 +1,5 @@
 import type { MealPreference, MealPlan, MealRecipe, AiProposal, AiProposedMeal, ChatMessage, ShoppingItem } from '@/types/meal'
+import { PERSON_LABEL } from '@/lib/people'
 
 // Groq API（OpenAI互換）エンドポイント
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
@@ -97,11 +98,11 @@ function buildPreferencesText(preferences: MealPreference[]): string {
       .join(' / ')
   }
 
-  return `【Shotaの好み】
+  return `【${PERSON_LABEL.shota}の好み】
 大好物: ${format('shota', 'love')}
 苦手: ${format('shota', 'dislike')}
 
-【Miyuの好み】
+【${PERSON_LABEL.miyu}の好み】
 大好物: ${format('miyu', 'love')}
 苦手: ${format('miyu', 'dislike')}`
 }
@@ -134,7 +135,7 @@ function buildSystemPrompt(
     ? `\n【必ず含めるレシピ（AIが日付を割り当てる）】${requiredRecipes.map(r => r.name).join('、')}`
     : ''
 
-  return `献立提案AI。ShotaとMiyu夫婦の昼食・夕食を提案する。
+  return `献立提案AI。夫婦（${PERSON_LABEL.shota}と${PERSON_LABEL.miyu}）の昼食・夕食を提案する。
 
 ${buildPreferencesText(preferences)}
 

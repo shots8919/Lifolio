@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { PERSON_LABEL } from '@/lib/people'
 import type { AccountRecord, DeductItem } from '@/types'
 
 interface Props {
@@ -129,8 +130,8 @@ export default function RecordDetailModal({ record, onClose }: Props) {
             <div className={sectionTitle} style={sectionTitleStyle}>振込金額</div>
             <div className="grid grid-cols-2 gap-3">
               {[
-                { label: 'SHOTA', value: record.trans_shota, color: 'var(--shota)' },
-                { label: 'MIYU', value: record.trans_miyu, color: 'var(--miyu)' },
+                { label: PERSON_LABEL.shota, value: record.trans_shota, color: 'var(--shota)' },
+                { label: PERSON_LABEL.miyu, value: record.trans_miyu, color: 'var(--miyu)' },
               ].map(({ label, value, color }) => (
                 <div key={label} className="rounded-xl p-3" style={cardStyle}>
                   <div className="text-[10px] font-bold uppercase tracking-wide mb-1" style={{ color: 'var(--muted)' }}>
@@ -150,8 +151,8 @@ export default function RecordDetailModal({ record, onClose }: Props) {
             <div className={sectionTitle} style={sectionTitleStyle}>按分比率</div>
             <div className="rounded-xl p-3" style={cardStyle}>
               <div className="flex justify-between text-[11px] font-bold mb-2">
-                <span style={{ color: 'var(--shota)' }}>SHOTA {ratioS}%</span>
-                <span style={{ color: 'var(--miyu)' }}>MIYU {ratioM}%</span>
+                <span style={{ color: 'var(--shota)' }}>{PERSON_LABEL.shota} {ratioS}%</span>
+                <span style={{ color: 'var(--miyu)' }}>{PERSON_LABEL.miyu} {ratioM}%</span>
               </div>
               <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--miyu-bg)' }}>
                 <div className="h-full rounded-full" style={{ width: `${ratioS}%`, background: 'var(--shota)' }} />
@@ -159,9 +160,9 @@ export default function RecordDetailModal({ record, onClose }: Props) {
             </div>
           </section>
 
-          {/* 給料・控除 SHOTA */}
+          {/* 給料・控除（夫） */}
           <section>
-            <div className={sectionTitle} style={sectionTitleStyle}>給料・控除（SHOTA）</div>
+            <div className={sectionTitle} style={sectionTitleStyle}>給料・控除（{PERSON_LABEL.shota}）</div>
             <DeductList
               salary={record.salary_shota}
               deduct={record.shota_deduct}
@@ -171,9 +172,9 @@ export default function RecordDetailModal({ record, onClose }: Props) {
             />
           </section>
 
-          {/* 給料・控除 MIYU */}
+          {/* 給料・控除（妻） */}
           <section>
-            <div className={sectionTitle} style={sectionTitleStyle}>給料・控除（MIYU）</div>
+            <div className={sectionTitle} style={sectionTitleStyle}>給料・控除（{PERSON_LABEL.miyu}）</div>
             <DeductList
               salary={record.salary_miyu}
               deduct={record.miyu_deduct}
