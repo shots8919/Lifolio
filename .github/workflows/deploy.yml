@@ -33,12 +33,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # 振込計算（保護対象）と家計分析の集計のテスト。失敗したら公開しない
+      - name: Test
+        run: npm test
+
       - name: Build
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-          # 家計分析のAIまとめを表示（2026-12-28 ユーザー決定: 無料枠＋最小データ）。
-          # 本番では Edge Function finance-summary のデプロイと同時に反映すること。
+          # 家計分析のAIまとめカードを表示する（Edge Function finance-summary が必要）。
+          # 送るデータの方針は docs/redesign/runbooks/S5-ai-summary.md を参照。
           VITE_ENABLE_AI_SUMMARY: 'true'
         run: npm run build
 

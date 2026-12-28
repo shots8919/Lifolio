@@ -48,9 +48,9 @@ supabase --version
 > `~/.profile` が `~/.local/bin` を PATH に追加する（**次回ログインから**有効）。
 > 同じセッションで使うなら `export PATH="$HOME/.local/bin:$PATH"`。
 
-### 2. Docker ── ⏳ 未実施（`supabase start` に必須）
-この環境は **WSL2 / Ubuntu 22.04、sudoはパスワード必要、Docker Desktop 未導入**。
-採用方針は **Docker Desktop for Windows + WSL統合**（WSL内でのsudo作業が不要になるため）。
+### 2. Docker ── ✅ 導入済み（2026-12-28 / Docker Desktop for Windows + WSL統合）
+この環境は **WSL2 / Ubuntu 22.04、sudoはパスワード必要**。
+**Docker Desktop for Windows + WSL統合**を採用した（WSL内でのsudo作業が不要になるため）。
 
 1. Windows側で Docker Desktop を導入 → https://docs.docker.com/desktop/setup/install/windows-install/
 2. Docker Desktop → **Settings → Resources → WSL integration** → 使用中のディストリを ON

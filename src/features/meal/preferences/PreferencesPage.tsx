@@ -8,7 +8,7 @@ import {
 } from '@/types/meal'
 import { PERSON_LABEL } from '@/lib/people'
 
-const PERSON_LABELS: Record<PreferencePerson, { label: string; color: string; bg: string; bd: string }> = {
+const PERSON_THEME: Record<PreferencePerson, { label: string; color: string; bg: string; bd: string }> = {
   shota: { label: PERSON_LABEL.shota, color: 'var(--shota)', bg: 'var(--shota-bg)', bd: 'var(--shota-bd)' },
   miyu:  { label: PERSON_LABEL.miyu, color: 'var(--miyu)',  bg: 'var(--miyu-bg)',  bd: 'var(--miyu-bd)'  },
 }
@@ -32,7 +32,7 @@ interface PersonCardProps {
 }
 
 function PersonCard({ person }: PersonCardProps) {
-  const theme = PERSON_LABELS[person]
+  const theme = PERSON_THEME[person]
   const preferences = useMealStore(s => s.preferences)
   const addPreference = useMealStore(s => s.addPreference)
   const deletePreference = useMealStore(s => s.deletePreference)

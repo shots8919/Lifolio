@@ -2,8 +2,9 @@ import { describe, it, expect } from 'vitest'
 import type { AccountRecord } from '@/types'
 import {
   toMonthlySeries,
-  delta,
-  deltaOrNull,
+  addMonths,
+  withinRecentMonths,
+  recentMonthList,
   prevMonth,
   sameMonthLastYear,
   formatMonthJa,
@@ -117,18 +118,29 @@ describe('toMonthlySeries', () => {
   })
 })
 
-describe('delta / deltaOrNull', () => {
-  it('増減額と増減率を返す', () => {
-    expect(delta(120, 100)).toEqual({ abs: 20, pct: 20 })
-    expect(delta(80, 100)).toEqual({ abs: -20, pct: -20 })
+describe('暦の直近Nヶ月', () => {
+  it('addMonths は年をまたいで前後に動かせる', () => {
+    expect(addMonths('2026-01', -1)).toBe('2025-12')
+    expect(addMonths('2026-03', -11)).toBe('2025-04')
+    expect(addMonths('2025-12', 1)).toBe('2026-01')
   })
-  it('前値0のとき pct は null', () => {
-    expect(delta(100, 0)).toEqual({ abs: 100, pct: null })
+
+  it('記録が抜けた月があっても、期間は暦のNヶ月で切る（件数では切らない）', () => {
+    const series = toMonthlySeries([
+      rec({ month: '2025-12' }),
+      rec({ month: '2026-01' }),
+      rec({ month: '2026-04' }), // 2・3月は記録なし
+    ])
+    expect(withinRecentMonths(series, 3).map(p => p.month)).toEqual(['2026-04'])
+    expect(withinRecentMonths(series, 4).map(p => p.month)).toEqual(['2026-01', '2026-04'])
+    expect(withinRecentMonths([], 3)).toEqual([])
   })
-  it('どちらかが null なら比較不能として null', () => {
-    expect(deltaOrNull(null, 100)).toBeNull()
-    expect(deltaOrNull(100, undefined)).toBeNull()
-    expect(deltaOrNull(150, 100)).toEqual({ abs: 50, pct: 50 })
+
+  it('グラフ用の月一覧は抜けた月も含み、最初の記録より前は含めない', () => {
+    const series = toMonthlySeries([rec({ month: '2026-01' }), rec({ month: '2026-04' })])
+    expect(recentMonthList(series, 12)).toEqual(['2026-01', '2026-02', '2026-03', '2026-04'])
+    expect(recentMonthList(series, 2)).toEqual(['2026-03', '2026-04'])
+    expect(recentMonthList([], 12)).toEqual([])
   })
 })
 
@@ -203,18 +215,19 @@ describe('spendingStats', () => {
 })
 
 describe('cushionStats（口座の余裕）', () => {
-  it('最新・最少（目標に対する割合で比較）・平均割合を返す', () => {
+  it('残りの割合は「前回補充した直後の残高（前月の目標）」で割る。目標を変えた月も公平に比べる', () => {
     const series = toMonthlySeries([
-      rec({ month: '2026-02', target_balance: 100000, current_balance: 45000 }), // 45%
-      rec({ month: '2026-03', target_balance: 100000, current_balance: 39000 }), // 39%
-      rec({ month: '2026-04', target_balance: 120000, current_balance: 42000 }), // 35%（額は3月より多いが割合は最少）
-      rec({ month: '2026-05', target_balance: 120000, current_balance: 90000 }), // 75%
+      rec({ month: '2026-02', target_balance: 100000, current_balance: 45000 }), // 前月なし → 今月の目標で代用: 45%
+      rec({ month: '2026-03', target_balance: 100000, current_balance: 39000 }), // 39000/100000 = 39%
+      rec({ month: '2026-04', target_balance: 120000, current_balance: 42000 }), // 10万まで補充した口座に4.2万 → 42%（35%ではない）
+      rec({ month: '2026-05', target_balance: 120000, current_balance: 90000 }), // 90000/120000 = 75%
     ])
+    expect(series[2].remainingPct).toBe(42)
     expect(cushionStats(series)).toEqual({
       counted: 4,
       latest: { month: '2026-05', value: 90000, pct: 75 },
-      min: { month: '2026-04', value: 42000, pct: 35 },
-      avgPct: 48.5,
+      min: { month: '2026-03', value: 39000, pct: 39 },
+      avgPct: 50.3,
     })
   })
 
@@ -271,8 +284,8 @@ describe('buildHighlights', () => {
       rec({ month: '2026-04', target_balance: 100000, current_balance: 70000 }), // 30000
     ])
     expect(buildHighlights(series)).toEqual([
-      '直近3ヶ月の平均（30,000円）と同じでした。',
-      '直近3ヶ月で最も多かったのは2026年2月（40,000円）、最も少なかったのは2026年3月（20,000円）です。',
+      '直近3ヶ月分の平均（30,000円）と同じでした。',
+      '直近3ヶ月分で最も多かったのは2026年2月（40,000円）、最も少なかったのは2026年3月（20,000円）です。',
     ])
   })
 

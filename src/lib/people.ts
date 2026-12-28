@@ -12,6 +12,3 @@ export const PERSON_LABEL: Record<PersonKey, string> = {
   shota: '夫',
   miyu: '妻',
 }
-
-/** 表示順（夫 → 妻） */
-export const PERSONS: readonly PersonKey[] = ['shota', 'miyu']

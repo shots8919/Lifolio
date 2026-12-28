@@ -11,13 +11,16 @@
 ## 構成
 ```
 ブラウザ（分析ページ）
-  └─ supabase.functions.invoke('finance-summary', { input: 使った額の推移（最小限） })
+  └─ supabase.functions.invoke('finance-summary', { input: 直近12ヶ月の金額 })
         └─ Edge Function finance-summary（Deno）
               └─ Gemini API（キーは Secret GEMINI_API_KEY）→ 要約テキスト
 ```
 - 関数コード: `supabase/functions/finance-summary/index.ts`
 - クライアント: `src/features/account/AnalysisPage.tsx`（AiSummaryCard）
 - 入力の生成: `src/features/account/financeAnalytics.ts` の `buildAiSummaryInput`
+- サーバー側の入力検証: `index.ts` の `sanitizeInput`。anon key は配布JSに含まれ誰でも呼べるため、
+  決まった項目の数値と「YYYY年M月」表記だけを受け付けて組み直す（任意の文章の中継・名前の送信を防ぐ）。
+  本文16KBまで・月数24件まで。キーは `x-goog-api-key` ヘッダーで渡す。
 
 ## 送るデータ（2026-12-28 ユーザー判断で拡張）
 ```json
@@ -48,13 +51,13 @@
   規約本文: *"Do not submit sensitive, confidential, or personal information to the Unpaid Services."*
   無料枠でのオプトアウト手段は無い。
 - 有料枠（Cloud Billing 有効）: プロンプト・応答を製品改善に使わない（不正利用検知のための限定的なログのみ）。
-- 上記の最小化後も「世帯の月ごとの支出額」は個人に関する情報に当たりうる。
+- 名前を除いても、世帯の支出額や給料は個人に関する情報に当たりうる。
   → **ユーザー決定（2026-12-28）: 無料枠で有効化。送るのは金額のみ（給料・振込・負担割合を含む）、名前・自由記述・識別情報は送らない。**
 
 ## フラグ
 | 変数 | 既定 | 意味 |
 |---|---|---|
-| `VITE_ENABLE_AI_SUMMARY` | `false` | `true` のときだけ AI カードを表示。本番は `.github/workflows/deploy.yml` で `'true'` に設定済み（main マージ時に反映。Edge Function のデプロイと同時に行う） |
+| `VITE_ENABLE_AI_SUMMARY` | `false` | `true` のときだけ AI カードを表示。本番は `.github/workflows/deploy.yml` で `'true'` に設定している（Edge Function を先にデプロイしておくこと） |
 
 ---
 
@@ -127,12 +130,12 @@ curl -i -X POST \
 
 ## 設計上の約束（要件遵守）
 - AIには **「与えられた数値の事実のみ説明。推測・助言・将来予測はしない」** と指示（プロンプト内）。
-- Function は集計値だけを受け取り、**DBの読み書きをしない**。
+- Function は検証済みの金額だけを受け取り、**DBの読み書きをしない**。
 - キーは Secret 管理でクライアント非露出（現行のクライアント側AIキー方式=R4 とは別の安全な方式。将来 S3 で献立AIも同方式へ寄せる）。
 
 ## 完了条件
 - [ ] `supabase functions deploy finance-summary --use-api` 成功
 - [ ] `GEMINI_API_KEY` を Secret 設定
-- [x] 規約を踏まえた利用方針をユーザーが決定 → 無料枠＋最小データ（2026-12-28）
+- [x] 規約を踏まえた利用方針をユーザーが決定 → 無料枠・金額のみ送る（2026-12-28）
 - [ ] 分析ページの「まとめを作る」で文章が表示される（ローカルでは 2026-12-28 確認済み）
 - [ ] 本番DB（テーブル/RLS/データ）は無変更のまま

@@ -1,16 +1,12 @@
 // ============================================================================
 // MiniCharts.tsx ── 家計分析用の軽量SVG棒グラフ（依存追加なし）
 //
-// 2026-12 UIレビュー対応:
-//   - 固定viewBox(600px)を縮小表示していたためスマホで軸文字が約6pxになっていた
-//     → コンテナの実幅を測ってそのままSVG座標にし、文字は常に12px
-//   - マウスホバーのみ → ポインタ（タップ）・キーボード（←→）でも月を選べる
-//   - 目盛りは 1/2/5 刻み、月ラベルは「12月」＋年の切り替わり表示（chartScale.ts）
-//   - 系列が1つなら凡例は出さない／基準線（平均など）を破線で重ねられる
-// 色は既存の --shota/--miyu（色覚検証済み）と世帯合計用の --household。
-// 識別は色だけに頼らず、下の数値表示（readout）にラベル付きで出す。
+// - コンテナの実幅をそのままSVG座標にする（縮小表示しない）ので、スマホでも文字は12px
+// - 月の選択はポインタ（タップ／ホバー）と ←→ キー。選択中の月の値を下に文字で出す
+//   （色だけに頼らない。系列が1つなら凡例は出さない）
+// - 目盛り・月ラベルの計算は chartScale.ts（純粋関数・テストあり）
 // ============================================================================
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { niceScale, fmtAxisYen, monthTicks } from './chartScale'
 import { formatMonthJa } from '../financeAnalytics'
 
@@ -29,8 +25,8 @@ interface BarChartProps {
   reference?: { value: number; label: string } | null
   /** スクリーンリーダー向けの説明 */
   ariaLabel: string
-  /** 値が null の月に readout で出す文言 */
-  nullText?: string
+  /** 値が null の月に readout で出す文言（月ごとに変えたい場合は関数で） */
+  nullText?: string | ((index: number) => string)
   height?: number
 }
 
@@ -46,16 +42,12 @@ function barPath(x: number, top: number, w: number, h: number, r = 3): string {
     + `L${x + w - rr},${top} Q${x + w},${top} ${x + w},${top + rr} L${x + w},${b} Z`
 }
 
-/** 要素の実幅（px）を追跡する */
-function useWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null)
+/** 要素の実幅（px）を追跡する（callback ref なので、要素が後から現れても追跡できる） */
+function useWidth() {
   const [width, setWidth] = useState(0)
-  useEffect(() => {
-    const el = ref.current
+  const ref = useCallback((el: HTMLElement | null) => {
     if (!el) return
-    const ro = new ResizeObserver(entries => {
-      setWidth(Math.floor(entries[0].contentRect.width))
-    })
+    const ro = new ResizeObserver(entries => setWidth(Math.floor(entries[0].contentRect.width)))
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
@@ -63,8 +55,10 @@ function useWidth<T extends HTMLElement>() {
 }
 
 export function BarChart({ months, series, reference, ariaLabel, nullText = '記録なし', height = 230 }: BarChartProps) {
-  const [ref, width] = useWidth<HTMLDivElement>()
+  const [ref, width] = useWidth()
   const [selected, setSelected] = useState<number | null>(null)
+  // 読み上げはキーボード操作のときだけ（マウスを動かすたびに読み上げない）
+  const [announce, setAnnounce] = useState(false)
   const n = months.length
 
   if (n === 0) {
@@ -110,16 +104,17 @@ export function BarChart({ months, series, reference, ariaLabel, nullText = '記
         {width > 0 && (
           <svg
             width={width} height={height}
-            role="img" aria-label={ariaLabel}
+            role="group" aria-roledescription="グラフ"
+            aria-label={`${ariaLabel}。左右の矢印キーで月を選べます`}
             tabIndex={0}
             className="block outline-none focus-visible:ring-2 rounded"
             style={{ touchAction: 'pan-y' }}
-            onPointerDown={e => setSelected(indexAt(e.clientX, e.currentTarget))}
-            onPointerMove={e => { if (e.pointerType === 'mouse') setSelected(indexAt(e.clientX, e.currentTarget)) }}
+            onPointerDown={e => { setAnnounce(false); setSelected(indexAt(e.clientX, e.currentTarget)) }}
+            onPointerMove={e => { if (e.pointerType === 'mouse') { setAnnounce(false); setSelected(indexAt(e.clientX, e.currentTarget)) } }}
             onPointerLeave={e => { if (e.pointerType === 'mouse') setSelected(null) }}
             onKeyDown={e => {
-              if (e.key === 'ArrowLeft') { e.preventDefault(); setSelected(Math.max(0, active - 1)) }
-              if (e.key === 'ArrowRight') { e.preventDefault(); setSelected(Math.min(n - 1, active + 1)) }
+              if (e.key === 'ArrowLeft') { e.preventDefault(); setAnnounce(true); setSelected(Math.max(0, active - 1)) }
+              if (e.key === 'ArrowRight') { e.preventDefault(); setAnnounce(true); setSelected(Math.min(n - 1, active + 1)) }
             }}
           >
             {/* 選択中の月の背景帯 */}
@@ -145,12 +140,13 @@ export function BarChart({ months, series, reference, ariaLabel, nullText = '記
                   {series.map((s, si) => {
                     const v = s.values[gi]
                     const x = gx + si * (barW + gap)
-                    if (v === null || v === undefined) {
-                      // 値なし: ベースラインに短い横線だけ
+                    if (v === null || v === undefined || v < 0) {
+                      // 値なし／マイナス（軸は0始まりなので描けない）: ベースラインに短い横線。値は下の数値表示で確認する
                       return <line key={si} x1={x} x2={x + barW} y1={baseY - 1.5} y2={baseY - 1.5}
-                        stroke="var(--muted)" strokeWidth={1.5} opacity={0.5} />
+                        stroke={v != null && v < 0 ? s.color : 'var(--muted)'} strokeWidth={v != null && v < 0 ? 3 : 1.5}
+                        opacity={v != null && v < 0 ? 1 : 0.5} />
                     }
-                    const h = Math.max(0, baseY - yAt(Math.max(0, v)))
+                    const h = Math.max(0, baseY - yAt(v))
                     return <path key={si} d={barPath(x, baseY - h, barW, h)} fill={s.color} />
                   })}
                 </g>
@@ -193,7 +189,7 @@ export function BarChart({ months, series, reference, ariaLabel, nullText = '記
       </div>
 
       {/* 選択中の月の数値 */}
-      <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm" aria-live="polite">
+      <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm" aria-live={announce ? 'polite' : 'off'}>
         <span className="font-semibold" style={{ color: 'var(--text)' }}>
           {formatMonthJa(months[active])}
           {selected === null && <span className="font-normal text-xs ml-1" style={{ color: 'var(--muted)' }}>（最新）</span>}
@@ -205,7 +201,7 @@ export function BarChart({ months, series, reference, ariaLabel, nullText = '記
               <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: s.color }} />
               {s.label}
               <span className="font-mono font-semibold" style={{ color: v == null ? 'var(--muted)' : 'var(--text)' }}>
-                {v == null ? nullText : fmtYen(v)}
+                {v == null ? (typeof nullText === 'function' ? nullText(active) : nullText) : fmtYen(v)}
               </span>
             </span>
           )

@@ -32,7 +32,7 @@ export interface MonthlyPoint {
   transTotal: number
   targetBalance: number
   currentBalance: number
-  /** 負担比率（記録時の手取り比率, 0〜1） */
+  /** 負担比率（記録時の「按分の基準額 = 給料 − 手当などの控除」の比率, 0〜1） */
   shareShota: number
   shareMiyu: number
   /**
@@ -44,7 +44,11 @@ export interface MonthlyPoint {
   targetChange: number
   /** 使った額 ÷ 2人の給料（手取り）合計 ×100（小数1桁）。算出不能なら null */
   spentPctOfIncome: number | null
-  /** 補充前の残り（currentBalance）÷ 目標残高 ×100（小数1桁）。目標0なら null */
+  /**
+   * 補充前の残り ÷ 前回補充した直後の残高 ×100（小数1桁）。
+   * 前回補充後の残高 = 前月の目標残高（前月の記録が無ければ今月の目標残高で代用）。
+   * 目標残高を変えた月でも「入れた額のうち何%残ったか」で比べられるようにするため。
+   */
   remainingPct: number | null
 }
 
@@ -88,6 +92,7 @@ export function toMonthlySeries(records: AccountRecord[]): MonthlyPoint[] {
     const transTotal = r.trans_shota + r.trans_miyu
     const salaryTotal = r.salary_shota + r.salary_miyu
     const spent = consecutive ? prev!.target_balance - r.current_balance : null
+    const filledTo = consecutive ? prev!.target_balance : r.target_balance
     return {
       month: r.month,
       salaryShota: r.salary_shota,
@@ -109,27 +114,39 @@ export function toMonthlySeries(records: AccountRecord[]): MonthlyPoint[] {
       spent,
       targetChange: consecutive ? r.target_balance - prev!.target_balance : 0,
       spentPctOfIncome: spent !== null && salaryTotal > 0 ? round1((spent / salaryTotal) * 100) : null,
-      remainingPct: r.target_balance > 0 ? round1((r.current_balance / r.target_balance) * 100) : null,
+      remainingPct: filledTo > 0 ? round1((r.current_balance / filledTo) * 100) : null,
     }
   })
 }
 
-/** 前月比・前年同月比などの差分。pct は前値が0のとき null（比率算出不能） */
-export interface Delta {
-  abs: number
-  pct: number | null
+/** 'YYYY-MM' を n ヶ月ずらす（負で過去） */
+export function addMonths(ym: string, n: number): string {
+  const [y, m] = ym.split('-').map(Number)
+  const t = y * 12 + (m - 1) + n
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`
 }
 
-export function delta(current: number, previous: number): Delta {
-  const abs = current - previous
-  const pct = previous !== 0 ? (abs / previous) * 100 : null
-  return { abs, pct }
+/**
+ * 最新月を含む「暦の」直近 n ヶ月に入る点だけを返す。
+ * 記録が抜けた月があっても期間は n ヶ月のまま（件数で切ると期間が伸びてしまうため）。
+ */
+export function withinRecentMonths(series: MonthlyPoint[], n: number): MonthlyPoint[] {
+  if (series.length === 0) return []
+  const since = addMonths(series[series.length - 1].month, -(n - 1))
+  return series.filter(p => p.month >= since)
 }
 
-/** 両方が数値のときだけ差分を返す（片方が null なら比較不能） */
-export function deltaOrNull(current: number | null | undefined, previous: number | null | undefined): Delta | null {
-  if (current == null || previous == null) return null
-  return delta(current, previous)
+/** 最新月を含む暦の直近 n ヶ月の 'YYYY-MM' 一覧（最初の記録より前の月は含めない） */
+export function recentMonthList(series: MonthlyPoint[], n: number): string[] {
+  if (series.length === 0) return []
+  const latest = series[series.length - 1].month
+  const first = series[0].month
+  const out: string[] = []
+  for (let i = n - 1; i >= 0; i--) {
+    const ym = addMonths(latest, -i)
+    if (ym >= first) out.push(ym)
+  }
+  return out
 }
 
 export function findByMonth(series: MonthlyPoint[], month: string): MonthlyPoint | null {
@@ -159,7 +176,7 @@ export function summarize(series: MonthlyPoint[]): FinanceSummary {
   }
 }
 
-/** 「使った額」の直近N件の統計 */
+/** 「使った額」の統計 */
 export interface SpendingStats {
   /** 統計の対象にした月数（spent が算出できた月のみ） */
   counted: number
@@ -168,8 +185,14 @@ export interface SpendingStats {
   min: { month: string; value: number } | null
 }
 
+/** 暦の直近 windowSize ヶ月の「使った額」の統計 */
 export function spendingStats(series: MonthlyPoint[], windowSize = 12): SpendingStats {
-  const pts = series.slice(-windowSize).filter((p): p is MonthlyPoint & { spent: number } => p.spent !== null)
+  return statsOf(withinRecentMonths(series, windowSize))
+}
+
+/** 与えた点すべてを対象にした「使った額」の統計（算出できた月のみ） */
+function statsOf(points: MonthlyPoint[]): SpendingStats {
+  const pts = points.filter((p): p is MonthlyPoint & { spent: number } => p.spent !== null)
   if (pts.length === 0) return { counted: 0, avg: null, max: null, min: null }
   let max = pts[0]
   let min = pts[0]
@@ -195,14 +218,14 @@ export interface BalancePoint {
 export interface CushionStats {
   counted: number
   latest: BalancePoint | null
-  /** 目標に対する割合が最も小さかった月（目標残高を変えた月をまたいでも公平に比べるため） */
+  /** 残りの割合（remainingPct）が最も小さかった月 */
   min: BalancePoint | null
   avgPct: number | null
 }
 
-/** 「口座の余裕」= 毎月、補充する直前に残っていた額の統計（直近N件） */
+/** 「口座の余裕」= 毎月、補充する直前に残っていた額の統計（暦の直近 windowSize ヶ月） */
 export function cushionStats(series: MonthlyPoint[], windowSize = 12): CushionStats {
-  const pts = series.slice(-windowSize)
+  const pts = withinRecentMonths(series, windowSize)
   if (pts.length === 0) return { counted: 0, latest: null, min: null, avgPct: null }
   const bp = (p: MonthlyPoint): BalancePoint => ({ month: p.month, value: p.currentBalance, pct: p.remainingPct })
   const key = (p: MonthlyPoint) => p.remainingPct ?? Number.POSITIVE_INFINITY
@@ -247,7 +270,7 @@ export function annualSummaries(series: MonthlyPoint[]): AnnualSummary[] {
   return [...byYear.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([year, pts]) => {
-      const st = spendingStats(pts, pts.length)
+      const st = statsOf(pts)
       const withSpent = pts.filter(p => p.spent !== null)
       const spentTotal = withSpent.reduce((s, p) => s + (p.spent ?? 0), 0)
       const income = withSpent.reduce((s, p) => s + p.salaryTotal, 0)
@@ -299,12 +322,12 @@ export function buildHighlights(series: MonthlyPoint[], windowSize = 12): string
       const d = latest.spent - st.avg
       out.push(
         d === 0
-          ? `直近${st.counted}ヶ月の平均（${yen(st.avg)}）と同じでした。`
-          : `直近${st.counted}ヶ月の平均（${yen(st.avg)}）より${yen(Math.abs(d))}${moreLess(d, '多い', '少ない')}額でした。`,
+          ? `直近${st.counted}ヶ月分の平均（${yen(st.avg)}）と同じでした。`
+          : `直近${st.counted}ヶ月分の平均（${yen(st.avg)}）より${yen(Math.abs(d))}${moreLess(d, '多い', '少ない')}額でした。`,
       )
     }
     out.push(
-      `直近${st.counted}ヶ月で最も多かったのは${formatMonthJa(st.max.month)}（${yen(st.max.value)}）、` +
+      `直近${st.counted}ヶ月分で最も多かったのは${formatMonthJa(st.max.month)}（${yen(st.max.value)}）、` +
       `最も少なかったのは${formatMonthJa(st.min.month)}（${yen(st.min.value)}）です。`,
     )
   }
@@ -346,7 +369,7 @@ export function buildAiSummaryInput(records: AccountRecord[], windowSize = 12): 
   const st = spendingStats(series, windowSize)
   return {
     対象月: formatMonthJa(latest.month),
-    月ごとの記録: series.slice(-windowSize).map(p => ({
+    月ごとの記録: withinRecentMonths(series, windowSize).map(p => ({
       月: formatMonthJa(p.month),
       使った額: p.spent,
       補充前の残り: p.currentBalance,

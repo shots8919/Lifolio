@@ -1,14 +1,10 @@
 // ============================================================================
-// AnalysisPage.tsx ── 家計分析（読取専用）
+// AnalysisPage.tsx ── 家計分析（読取専用。DBへの書込・評価・助言はしない）
 //
-// 2026-12 UIレビューで画面構成を作り直した。主な方針:
-//   - 共有口座は「生活費の支払い口座」なので、主役は「毎月いくら使ったか」
-//     （使った額 = 前月の目標残高 − 今回の残高、financeAnalytics.ts 参照）
-//   - 同じ情報（振込・残高・到達率）を3回見せていたのを1つのグラフに集約
-//   - 比較は「前月・前年同月・12ヶ月平均」を「多い／少ない」の言葉で示す（▲▼は使わない）
-//   - 数値の提示のみ。良し悪しの評価や助言はしない（要件）
-// 2026-12-28 追加: 年間まとめ／口座の余裕（補充前の残り）／手取りに占める割合。
-//   「給料」は手取り（振り込まれた額）を入力している（ユーザー確認）。
+// 共有口座は「生活費の支払い口座」なので、主役は「毎月いくら使ったか」
+//（使った額 = 前月の目標残高 − 今回の残高。計算は financeAnalytics.ts）。
+// 比較は「多い／少ない」の言葉で示し、良し悪しの色分けはしない。
+// 平均や最多・最少などの比較は、記録が3ヶ月分たまってから出す（少数月の比較は誤解を招くため）。
 // ============================================================================
 import { useEffect, useState } from 'react'
 import { FunctionsHttpError } from '@supabase/supabase-js'
@@ -24,12 +20,16 @@ import {
   buildHighlights,
   buildAiSummaryInput,
   formatMonthJa,
+  findByMonth,
+  recentMonthList,
   type MonthlyPoint,
 } from './financeAnalytics'
 import { BarChart } from './analytics/MiniCharts'
 
 const AI_ENABLED = import.meta.env.VITE_ENABLE_AI_SUMMARY === 'true'
 const CHART_MONTHS = 12
+/** 平均・最多・最少などの比較を出すのに必要な月数（buildHighlights と同じ基準） */
+const MIN_MONTHS_FOR_STATS = 3
 
 // ─── フォーマッタ ───────────────────────────────────────────────
 const fmt = (n: number) => Number(n).toLocaleString('ja-JP')
@@ -37,6 +37,8 @@ const yen = (n: number) => `${fmt(n)}円`
 const pct = (r: number) => `${Math.round(r * 100)}%`
 /** 手取り比など、小数1桁で揃えて表示（6 → 6.0%） */
 const pct1 = (v: number) => `${v.toFixed(1)}%`
+/** 'YYYY-MM' → 'M月' */
+const monthOnly = (ym: string) => `${Number(ym.slice(5))}月`
 
 const CARD: React.CSSProperties = { background: 'var(--surface)', border: '1px solid var(--border)' }
 const MUTED: React.CSSProperties = { color: 'var(--muted)' }
@@ -61,10 +63,12 @@ function Card({ title, sub, action, children }: {
 }
 
 /** 「前月より 2,000円 多い」形式の比較（評価色は付けない） */
-function Compare({ label, base, current }: {
+function Compare({ label, base, current, emptyText = '記録がありません' }: {
   label: string
   base: { caption: string; value: number | null } | null
   current: number | null
+  /** base が無いときの説明 */
+  emptyText?: string
 }) {
   const ok = base !== null && base.value !== null && current !== null
   const d = ok ? current - base.value! : 0
@@ -79,7 +83,7 @@ function Compare({ label, base, current }: {
         <div className="text-sm font-semibold sm:mt-0.5 text-right sm:text-left" style={MUTED}>比較できません</div>
       )}
       <div className="col-span-2 text-xs sm:mt-0.5" style={MUTED}>
-        {base === null ? '記録がありません'
+        {base === null ? emptyText
           : base.value === null ? `${base.caption}: 算出できません`
           : `${base.caption}: ${yen(base.value)}`}
       </div>
@@ -141,7 +145,6 @@ function Meter({ pct: p }: { pct: number | null }) {
   )
 }
 
-const monthOnly = (ym: string) => `${Number(ym.slice(5))}月`
 
 // ─── 年間まとめ ─────────────────────────────────────────────────
 function AnnualCard({ series }: { series: MonthlyPoint[] }) {
@@ -156,13 +159,18 @@ function AnnualCard({ series }: { series: MonthlyPoint[] }) {
     <Card
       title="年間まとめ"
       sub={`${a.year}年${range}の記録（${a.months}ヶ月分）`}
-      action={years.length > 1 && (
+      action={years.length > 3 ? (
+        <select aria-label="表示する年" value={a.year} onChange={e => setSelected(e.target.value)}
+          className="shrink-0 min-h-[40px] px-2 text-sm rounded-lg" style={{ background: 'var(--subtle)', ...TEXT }}>
+          {years.map(y => <option key={y.year} value={y.year}>{y.year}年</option>)}
+        </select>
+      ) : years.length > 1 && (
         <div role="group" aria-label="表示する年" className="flex shrink-0 rounded-lg p-0.5" style={{ background: 'var(--subtle)' }}>
           {years.map(y => {
             const on = y.year === a.year
             return (
               <button key={y.year} onClick={() => setSelected(y.year)} aria-pressed={on}
-                className="px-2.5 py-1 text-sm rounded-md transition-colors"
+                className="min-h-[40px] px-3 text-sm rounded-md transition-colors"
                 style={on ? { background: 'var(--surface)', color: 'var(--text)', fontWeight: 600, boxShadow: '0 1px 2px rgba(0,0,0,.08)' } : MUTED}>
                 {y.year}年
               </button>
@@ -207,11 +215,14 @@ function CushionCard({ series, windowSize }: { series: MonthlyPoint[]; windowSiz
   const rows: { label: string; p: NonNullable<typeof c.latest> }[] = [
     { label: `${formatMonthJa(c.latest.month)}（最新）`, p: c.latest },
   ]
-  const latestIsMin = c.min?.month === c.latest.month
-  if (c.min && !latestIsMin) rows.push({ label: `直近${c.counted}ヶ月で最も少なかった月（${formatMonthJa(c.min.month)}）`, p: c.min })
+  const enough = c.counted >= MIN_MONTHS_FOR_STATS
+  const latestIsMin = enough && c.min?.month === c.latest.month
+  if (enough && c.min && !latestIsMin) {
+    rows.push({ label: `直近${c.counted}ヶ月分で残りの割合が最も小さかった月（${formatMonthJa(c.min.month)}）`, p: c.min })
+  }
 
   return (
-    <Card title="口座の余裕" sub="補充する直前に、共有口座に残っていた額です。バーは目標残高を100%とした割合です">
+    <Card title="口座の余裕" sub="補充する直前に共有口座に残っていた額です。バーは前回補充した直後の残高（その時の目標残高）を100%とした割合です">
       <div className="space-y-4">
         {rows.map(({ label, p }) => (
           <div key={label}>
@@ -226,10 +237,12 @@ function CushionCard({ series, windowSize }: { series: MonthlyPoint[]; windowSiz
           </div>
         ))}
       </div>
-      <p className="text-sm mt-4" style={TEXT}>
-        {latestIsMin && `最新の${monthOnly(c.latest.month)}が、直近${c.counted}ヶ月で最も残りが少ない月でした。`}
-        {c.avgPct !== null && `直近${c.counted}ヶ月の平均では、目標の${Math.round(c.avgPct)}%が残っていました。`}
-      </p>
+      {enough && (
+        <p className="text-sm mt-4" style={TEXT}>
+          {latestIsMin && `最新の${monthOnly(c.latest.month)}が、直近${c.counted}ヶ月分で最も残りの割合が小さい月でした。`}
+          {c.avgPct !== null && `直近${c.counted}ヶ月分の平均では、目標の${Math.round(c.avgPct)}%が残っていました。`}
+        </p>
+      )}
     </Card>
   )
 }
@@ -251,13 +264,16 @@ function AiSummaryCard({ records }: { records: AccountRecord[] }) {
     const { data, error } = await supabase.functions.invoke('finance-summary', { body: { input } })
     const payload = data as { summary?: string; error?: string } | null
     if (error || payload?.error || !payload?.summary) {
-      const status = error instanceof FunctionsHttpError ? (error.context as Response | undefined)?.status : undefined
+      const res = error instanceof FunctionsHttpError ? (error.context as Response | undefined) : undefined
+      const status = res?.status
+      // 2xx 以外では data が null になるので、サーバーのエラー文は Response 本体から読む
+      const serverError = res ? await res.json().then((b: { error?: string }) => b?.error, () => undefined) : undefined
       setAi({
         status: 'error',
         message: status === 404
           ? 'AIまとめは準備中です（サーバー側の設定がまだ完了していません）。'
           : 'AIまとめを作成できませんでした。少し時間をおいて、もう一度お試しください。',
-        detail: payload?.error ?? error?.message ?? '応答が空でした',
+        detail: serverError ?? payload?.error ?? error?.message ?? '応答が空でした',
       })
       return
     }
@@ -384,9 +400,10 @@ export default function AnalysisPage() {
   const latest = s.latest
   const stats = spendingStats(series, CHART_MONTHS)
   const highlights = buildHighlights(series, CHART_MONTHS)
-  const chartSlice = series.slice(-CHART_MONTHS)
-  const chartMonths = chartSlice.map(p => p.month)
-  const shortMonth = (ym: string) => `${Number(ym.split('-')[1])}月`
+  // グラフは暦の直近12ヶ月。記録の無い月も欠けたまま表示する（詰めると期間を誤解するため）
+  const chartMonths = recentMonthList(series, CHART_MONTHS)
+  const chartPoints = chartMonths.map(m => findByMonth(series, m))
+  const spentNullText = (i: number) => chartPoints[i] ? '算出できません（前月の記録なし）' : '記録なし'
 
   return (
     <div className="space-y-4">
@@ -406,7 +423,7 @@ export default function AnalysisPage() {
             )}
             <div className="text-xs mt-1" style={MUTED}>
               {latest.spent !== null
-                ? `前回の補充（${shortMonth(s.prevPoint!.month)}）から今回までに、共有口座から出ていった額`
+                ? `前回の補充（${monthOnly(s.prevPoint!.month)}）から今回までに、共有口座から出ていった額`
                 : '前月の記録がないため計算できません'}
             </div>
             {latest.spentPctOfIncome !== null && (
@@ -420,8 +437,9 @@ export default function AnalysisPage() {
                 base={s.prevPoint && { caption: formatMonthJa(s.prevPoint.month), value: s.prevPoint.spent }} />
               <Compare label="前年同月と比べて" current={latest.spent}
                 base={s.yoyPoint && { caption: formatMonthJa(s.yoyPoint.month), value: s.yoyPoint.spent }} />
-              <Compare label={stats.counted > 0 ? `${stats.counted}ヶ月平均と比べて` : '平均と比べて'} current={latest.spent}
-                base={stats.avg !== null ? { caption: '平均', value: stats.avg } : null} />
+              <Compare label={stats.counted >= MIN_MONTHS_FOR_STATS ? `${stats.counted}ヶ月分の平均と比べて` : '平均と比べて'} current={latest.spent}
+                base={stats.counted >= MIN_MONTHS_FOR_STATS && stats.avg !== null ? { caption: '平均', value: stats.avg } : null}
+                emptyText={`記録が${MIN_MONTHS_FOR_STATS}ヶ月分たまると表示されます`} />
             </div>
           </div>
 
@@ -455,13 +473,13 @@ export default function AnalysisPage() {
       {AI_ENABLED && <AiSummaryCard records={records} />}
 
       {/* ② 使った額の推移 */}
-      <Card title="共有口座で使った額の推移" sub={`直近${chartSlice.length}ヶ月。破線は算出できた月の平均です`}>
+      <Card title="共有口座で使った額の推移" sub={`直近${chartMonths.length}ヶ月。破線は算出できた月の平均です`}>
         <BarChart
           months={chartMonths}
-          series={[{ label: '使った額', color: 'var(--household)', values: chartSlice.map(p => p.spent) }]}
-          reference={stats.avg !== null ? { value: stats.avg, label: '平均' } : null}
-          nullText="算出できません（前月の記録なし）"
-          ariaLabel={`共有口座で使った額の推移（直近${chartSlice.length}ヶ月）。平均 ${stats.avg !== null ? yen(stats.avg) : 'なし'}`}
+          series={[{ label: '使った額', color: 'var(--household)', values: chartPoints.map(p => p?.spent ?? null) }]}
+          reference={stats.counted >= MIN_MONTHS_FOR_STATS && stats.avg !== null ? { value: stats.avg, label: '平均' } : null}
+          nullText={spentNullText}
+          ariaLabel={`共有口座で使った額の推移（直近${chartMonths.length}ヶ月）。平均 ${stats.avg !== null ? yen(stats.avg) : 'なし'}`}
         />
       </Card>
 
@@ -472,14 +490,14 @@ export default function AnalysisPage() {
       <CushionCard series={series} windowSize={CHART_MONTHS} />
 
       {/* ⑤ 給料の推移 */}
-      <Card title="給料（手取り）の推移" sub={`直近${chartSlice.length}ヶ月。口座に振り込まれた給料です`}>
+      <Card title="給料（手取り）の推移" sub={`直近${chartMonths.length}ヶ月。口座に振り込まれた給料です`}>
         <BarChart
           months={chartMonths}
           series={[
-            { label: PERSON_LABEL.shota, color: 'var(--shota)', values: chartSlice.map(p => p.salaryShota) },
-            { label: PERSON_LABEL.miyu, color: 'var(--miyu)', values: chartSlice.map(p => p.salaryMiyu) },
+            { label: PERSON_LABEL.shota, color: 'var(--shota)', values: chartPoints.map(p => p?.salaryShota ?? null) },
+            { label: PERSON_LABEL.miyu, color: 'var(--miyu)', values: chartPoints.map(p => p?.salaryMiyu ?? null) },
           ]}
-          ariaLabel={`給料（手取り）の推移（直近${chartSlice.length}ヶ月）。${PERSON_LABEL.shota}と${PERSON_LABEL.miyu}`}
+          ariaLabel={`給料（手取り）の推移（直近${chartMonths.length}ヶ月）。${PERSON_LABEL.shota}と${PERSON_LABEL.miyu}`}
         />
       </Card>
 

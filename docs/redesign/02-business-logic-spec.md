@@ -34,6 +34,9 @@
    - `month` 未選択 → 中断。
 3. **控除合計算出** (`calcDeductDetail`): 各人につき、有効な家賃補助・交通費・その他を `DeductItem{label, amount}` として収集し合算。
 4. **手取り（net）**: `netShota = salaryShota - 控除合計`, `netMiyu = salaryMiyu - 控除合計`。
+   - ⚠ 用語注意（2026-12-28 確認）: ユーザーが入力する「給料」自体が手取り（振り込まれた額）。
+     ここでの net は「給料 − 手当などの控除」で、按分の基準にする額。画面・家計分析では
+     「手取り」= 入力した給料、net =「按分の基準額」と呼び分ける。式・変数名（net_*）は変更しない。
    - `netShota <= 0` または `netMiyu <= 0` → 中断（「控除後の給料が0以下」）。
 5. **比率**: `total = netShota + netMiyu`、`ratioShota = netShota/total`, `ratioMiyu = netMiyu/total`。
 6. **需追金額（topUp）**: `topUp = target - currentBal`。
