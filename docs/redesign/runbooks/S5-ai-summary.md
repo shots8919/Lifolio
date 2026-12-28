@@ -61,10 +61,11 @@
 
 ---
 
-## 状況（2026-09-03 時点）
-- コードは実装・コミット済み（`177472d`）。**Edge Function は未デプロイ**。
-  - 実測: `POST https://daxobewnunuofkxrkmri.supabase.co/functions/v1/finance-summary` → `404 NOT_FOUND`
-- 分析ページ自体は未デプロイでも動作する（AI要約カードがエラー表示になるだけ）。
+## 状況（2026-12-28 本番反映済み）
+- Secret `GEMINI_API_KEY` を設定し、`finance-summary` を本番プロジェクトへデプロイした。
+  - 確認: ダミー入力で文章が返る（200）／不正な入力は 400／キーなしは 401／CORS の事前確認 200。
+- フロントは main（`f8ca03b`）のマージで GitHub Pages に公開。`VITE_ENABLE_AI_SUMMARY='true'`。
+- 本番DB（テーブル/RLS/データ）は変更していない。
 
 ## モデル選定メモ（2026-12-28 検証）
 | モデル | 結果 |
@@ -134,8 +135,8 @@ curl -i -X POST \
 - キーは Secret 管理でクライアント非露出（現行のクライアント側AIキー方式=R4 とは別の安全な方式。将来 S3 で献立AIも同方式へ寄せる）。
 
 ## 完了条件
-- [ ] `supabase functions deploy finance-summary --use-api` 成功
-- [ ] `GEMINI_API_KEY` を Secret 設定
+- [x] `supabase functions deploy finance-summary --use-api` 成功（2026-12-28）
+- [x] `GEMINI_API_KEY` を Secret 設定（2026-12-28）
 - [x] 規約を踏まえた利用方針をユーザーが決定 → 無料枠・金額のみ送る（2026-12-28）
-- [ ] 分析ページの「まとめを作る」で文章が表示される（ローカルでは 2026-12-28 確認済み）
-- [ ] 本番DB（テーブル/RLS/データ）は無変更のまま
+- [ ] 本番の分析ページの「まとめを作る」で文章が表示される（ローカル・本番APIでは 2026-12-28 確認済み。本番画面はユーザー確認待ち）
+- [x] 本番DB（テーブル/RLS/データ）は無変更のまま
