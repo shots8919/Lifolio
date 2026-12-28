@@ -7,6 +7,8 @@
 //   - 同じ情報（振込・残高・到達率）を3回見せていたのを1つのグラフに集約
 //   - 比較は「前月・前年同月・12ヶ月平均」を「多い／少ない」の言葉で示す（▲▼は使わない）
 //   - 数値の提示のみ。良し悪しの評価や助言はしない（要件）
+// 2026-12-28 追加: 年間まとめ／口座の余裕（補充前の残り）／手取りに占める割合。
+//   「給料」は手取り（振り込まれた額）を入力している（ユーザー確認）。
 // ============================================================================
 import { useEffect, useState } from 'react'
 import { FunctionsHttpError } from '@supabase/supabase-js'
@@ -17,6 +19,8 @@ import {
   toMonthlySeries,
   summarize,
   spendingStats,
+  cushionStats,
+  annualSummaries,
   buildHighlights,
   buildAiSummaryInput,
   formatMonthJa,
@@ -31,6 +35,8 @@ const CHART_MONTHS = 12
 const fmt = (n: number) => Number(n).toLocaleString('ja-JP')
 const yen = (n: number) => `${fmt(n)}円`
 const pct = (r: number) => `${Math.round(r * 100)}%`
+/** 手取り比など、小数1桁で揃えて表示（6 → 6.0%） */
+const pct1 = (v: number) => `${v.toFixed(1)}%`
 
 const CARD: React.CSSProperties = { background: 'var(--surface)', border: '1px solid var(--border)' }
 const MUTED: React.CSSProperties = { color: 'var(--muted)' }
@@ -81,14 +87,18 @@ function Compare({ label, base, current }: {
   )
 }
 
-/** 夫／妻の負担割合バー（表示名は PERSON_LABEL） */
-function SplitBar({ p }: { p: MonthlyPoint }) {
-  const total = p.transShota + p.transMiyu
-  const wShota = total > 0 ? (p.transShota / total) * 100 : 50
+/** 夫／妻の負担割合バー（表示名は PERSON_LABEL）。share を省略すると金額の比で表示 */
+function SplitBar({ shota, miyu, shareShota, shareMiyu }: {
+  shota: number; miyu: number; shareShota?: number; shareMiyu?: number
+}) {
+  const total = shota + miyu
+  const rShota = shareShota ?? (total > 0 ? shota / total : 0.5)
+  const rMiyu = shareMiyu ?? (total > 0 ? miyu / total : 0.5)
+  const wShota = total > 0 ? (shota / total) * 100 : 50
   return (
     <div>
       <div className="flex h-2.5 rounded-full overflow-hidden" role="img"
-        aria-label={`${PERSON_LABEL.shota} ${pct(p.shareShota)}、${PERSON_LABEL.miyu} ${pct(p.shareMiyu)}`}>
+        aria-label={`${PERSON_LABEL.shota} ${pct(rShota)}、${PERSON_LABEL.miyu} ${pct(rMiyu)}`}>
         <div style={{ width: `${wShota}%`, background: 'var(--shota)' }} />
         <div style={{ width: `${100 - wShota}%`, background: 'var(--miyu)' }} />
       </div>
@@ -96,17 +106,131 @@ function SplitBar({ p }: { p: MonthlyPoint }) {
         <div>
           <span className="inline-block w-2.5 h-2.5 rounded-sm mr-1.5 align-middle" style={{ background: 'var(--shota)' }} />
           <span style={MUTED}>{PERSON_LABEL.shota}</span>
-          <span className="font-mono font-semibold ml-2" style={TEXT}>{yen(p.transShota)}</span>
-          <span className="text-xs ml-1" style={MUTED}>（{pct(p.shareShota)}）</span>
+          <span className="font-mono font-semibold ml-2" style={TEXT}>{yen(shota)}</span>
+          <span className="text-xs ml-1" style={MUTED}>（{pct(rShota)}）</span>
         </div>
         <div className="text-right">
           <span className="inline-block w-2.5 h-2.5 rounded-sm mr-1.5 align-middle" style={{ background: 'var(--miyu)' }} />
           <span style={MUTED}>{PERSON_LABEL.miyu}</span>
-          <span className="font-mono font-semibold ml-2" style={TEXT}>{yen(p.transMiyu)}</span>
-          <span className="text-xs ml-1" style={MUTED}>（{pct(p.shareMiyu)}）</span>
+          <span className="font-mono font-semibold ml-2" style={TEXT}>{yen(miyu)}</span>
+          <span className="text-xs ml-1" style={MUTED}>（{pct(rMiyu)}）</span>
         </div>
       </div>
     </div>
+  )
+}
+
+/** 小さな数値タイル */
+function Stat({ label, value, foot }: { label: string; value: React.ReactNode; foot?: React.ReactNode }) {
+  return (
+    <div className="rounded-lg px-3 py-2.5" style={{ background: 'var(--subtle)' }}>
+      <div className="text-xs" style={MUTED}>{label}</div>
+      <div className="text-lg font-bold font-mono mt-0.5" style={TEXT}>{value}</div>
+      {foot && <div className="text-xs mt-0.5" style={MUTED}>{foot}</div>}
+    </div>
+  )
+}
+
+/** 目標残高を100%とした残りの割合バー */
+function Meter({ pct: p }: { pct: number | null }) {
+  const w = p === null ? 0 : Math.max(0, Math.min(100, p))
+  return (
+    <div className="h-2 rounded-full overflow-hidden mt-1.5" style={{ background: 'var(--subtle)' }} aria-hidden>
+      <div className="h-full rounded-full" style={{ width: `${w}%`, background: 'var(--household)' }} />
+    </div>
+  )
+}
+
+const monthOnly = (ym: string) => `${Number(ym.slice(5))}月`
+
+// ─── 年間まとめ ─────────────────────────────────────────────────
+function AnnualCard({ series }: { series: MonthlyPoint[] }) {
+  const years = annualSummaries(series)
+  const [selected, setSelected] = useState<string | null>(null)
+  if (years.length === 0) return null
+  const a = years.find(y => y.year === selected) ?? years[years.length - 1]
+  const prev = years.find(y => y.year === String(Number(a.year) - 1)) ?? null
+  const range = a.firstMonth === a.lastMonth ? monthOnly(a.firstMonth) : `${monthOnly(a.firstMonth)}〜${monthOnly(a.lastMonth)}`
+
+  return (
+    <Card
+      title="年間まとめ"
+      sub={`${a.year}年${range}の記録（${a.months}ヶ月分）`}
+      action={years.length > 1 && (
+        <div role="group" aria-label="表示する年" className="flex shrink-0 rounded-lg p-0.5" style={{ background: 'var(--subtle)' }}>
+          {years.map(y => {
+            const on = y.year === a.year
+            return (
+              <button key={y.year} onClick={() => setSelected(y.year)} aria-pressed={on}
+                className="px-2.5 py-1 text-sm rounded-md transition-colors"
+                style={on ? { background: 'var(--surface)', color: 'var(--text)', fontWeight: 600, boxShadow: '0 1px 2px rgba(0,0,0,.08)' } : MUTED}>
+                {y.year}年
+              </button>
+            )
+          })}
+        </div>
+      )}
+    >
+      {a.spentMonths === 0 || a.spentAvg === null || !a.max || !a.min ? (
+        <p className="text-sm" style={MUTED}>この年は、使った額を算出できる月がありません（前月の記録が必要です）。</p>
+      ) : (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+          <Stat label="使った額の合計" value={yen(a.spentTotal)}
+            foot={`算出できた${a.spentMonths}ヶ月分${a.spentPctOfIncome !== null ? `・手取りの${pct1(a.spentPctOfIncome)}` : ''}`} />
+          <Stat label="月平均" value={yen(a.spentAvg)} />
+          <Stat label="最も多かった月" value={yen(a.max.value)} foot={formatMonthJa(a.max.month)} />
+          <Stat label="最も少なかった月" value={yen(a.min.value)} foot={formatMonthJa(a.min.month)} />
+        </div>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2 mt-4">
+        <div>
+          <div className="text-sm" style={MUTED}>2人が振り込んだ合計（{a.months}ヶ月分）</div>
+          <div className="text-xl font-bold font-mono mt-0.5 mb-2" style={TEXT}>{yen(a.transShota + a.transMiyu)}</div>
+          <SplitBar shota={a.transShota} miyu={a.transMiyu} />
+        </div>
+        {prev && prev.spentAvg !== null && a.spentAvg !== null && (
+          <div className="self-start">
+            <Compare label="前年と比べて（使った額の月平均）" current={a.spentAvg}
+              base={{ caption: `${prev.year}年の月平均（${prev.spentMonths}ヶ月分）`, value: prev.spentAvg }} />
+          </div>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+// ─── 口座の余裕（補充前の残り） ─────────────────────────────────
+function CushionCard({ series, windowSize }: { series: MonthlyPoint[]; windowSize: number }) {
+  const c = cushionStats(series, windowSize)
+  if (!c.latest) return null
+  const rows: { label: string; p: NonNullable<typeof c.latest> }[] = [
+    { label: `${formatMonthJa(c.latest.month)}（最新）`, p: c.latest },
+  ]
+  const latestIsMin = c.min?.month === c.latest.month
+  if (c.min && !latestIsMin) rows.push({ label: `直近${c.counted}ヶ月で最も少なかった月（${formatMonthJa(c.min.month)}）`, p: c.min })
+
+  return (
+    <Card title="口座の余裕" sub="補充する直前に、共有口座に残っていた額です。バーは目標残高を100%とした割合です">
+      <div className="space-y-4">
+        {rows.map(({ label, p }) => (
+          <div key={label}>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <span className="text-sm" style={MUTED}>{label}</span>
+              <span className="text-sm">
+                <span className="font-mono font-semibold" style={TEXT}>{yen(p.value)}</span>
+                {p.pct !== null && <span className="ml-1.5" style={MUTED}>目標の{Math.round(p.pct)}%</span>}
+              </span>
+            </div>
+            <Meter pct={p.pct} />
+          </div>
+        ))}
+      </div>
+      <p className="text-sm mt-4" style={TEXT}>
+        {latestIsMin && `最新の${monthOnly(c.latest.month)}が、直近${c.counted}ヶ月で最も残りが少ない月でした。`}
+        {c.avgPct !== null && `直近${c.counted}ヶ月の平均では、目標の${Math.round(c.avgPct)}%が残っていました。`}
+      </p>
+    </Card>
   )
 }
 
@@ -143,7 +267,7 @@ function AiSummaryCard({ records }: { records: AccountRecord[] }) {
   return (
     <Card
       title="AIによる文章まとめ"
-      sub="使った額の推移だけをAIに送り、2〜3文で説明します（給料・残高・名前は送りません）"
+      sub="直近12ヶ月の金額（使った額・残り・給料・振込）をAIに送り、2〜4文で説明します（名前や控除のメモは送りません）"
       action={
         <button
           onClick={() => void run()}
@@ -285,6 +409,11 @@ export default function AnalysisPage() {
                 ? `前回の補充（${shortMonth(s.prevPoint!.month)}）から今回までに、共有口座から出ていった額`
                 : '前月の記録がないため計算できません'}
             </div>
+            {latest.spentPctOfIncome !== null && (
+              <div className="text-sm mt-2" style={TEXT}>
+                2人の手取り（{yen(latest.salaryTotal)}）の <span className="font-semibold">{pct1(latest.spentPctOfIncome)}</span>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-4">
               <Compare label="前月と比べて" current={latest.spent}
@@ -302,9 +431,9 @@ export default function AnalysisPage() {
               {fmt(latest.transTotal)}<span className="text-base font-sans font-normal ml-1" style={MUTED}>円</span>
             </div>
             <div className="text-xs mt-1 mb-3" style={MUTED}>
-              目標残高 {yen(latest.targetBalance)} − 現在残高 {yen(latest.currentBalance)}。手取りの比率で分担
+              目標残高 {yen(latest.targetBalance)} − 補充前の残り {yen(latest.currentBalance)}。手取りから手当を除いた額の比率で分担
             </div>
-            <SplitBar p={latest} />
+            <SplitBar shota={latest.transShota} miyu={latest.transMiyu} shareShota={latest.shareShota} shareMiyu={latest.shareMiyu} />
           </div>
         </div>
 
@@ -336,19 +465,25 @@ export default function AnalysisPage() {
         />
       </Card>
 
-      {/* ③ 給料の推移 */}
-      <Card title="給料（額面）の推移" sub={`直近${chartSlice.length}ヶ月。控除を引く前の金額です`}>
+      {/* ③ 年間まとめ */}
+      <AnnualCard series={series} />
+
+      {/* ④ 口座の余裕 */}
+      <CushionCard series={series} windowSize={CHART_MONTHS} />
+
+      {/* ⑤ 給料の推移 */}
+      <Card title="給料（手取り）の推移" sub={`直近${chartSlice.length}ヶ月。口座に振り込まれた給料です`}>
         <BarChart
           months={chartMonths}
           series={[
             { label: PERSON_LABEL.shota, color: 'var(--shota)', values: chartSlice.map(p => p.salaryShota) },
             { label: PERSON_LABEL.miyu, color: 'var(--miyu)', values: chartSlice.map(p => p.salaryMiyu) },
           ]}
-          ariaLabel={`給料（額面）の推移（直近${chartSlice.length}ヶ月）。${PERSON_LABEL.shota}と${PERSON_LABEL.miyu}`}
+          ariaLabel={`給料（手取り）の推移（直近${chartSlice.length}ヶ月）。${PERSON_LABEL.shota}と${PERSON_LABEL.miyu}`}
         />
       </Card>
 
-      {/* ④ 月ごとの記録 */}
+      {/* ⑥ 月ごとの記録 */}
       <section className="rounded-xl overflow-hidden" style={CARD}>
         <div className="px-4 sm:px-5 py-3.5" style={{ borderBottom: '1px solid var(--border)' }}>
           <h2 className="text-base font-semibold" style={TEXT}>月ごとの記録</h2>
@@ -360,6 +495,7 @@ export default function AnalysisPage() {
               <tr style={{ background: 'var(--subtle)', borderBottom: '1px solid var(--border)' }}>
                 <th scope="col" className="px-4 py-2.5 text-xs font-semibold text-left whitespace-nowrap" style={MUTED}>年月</th>
                 <th scope="col" className="px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>使った額</th>
+                <th scope="col" className="hidden sm:table-cell px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>手取り比</th>
                 <th scope="col" className="px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>振込合計</th>
                 <th scope="col" className="hidden sm:table-cell px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>{PERSON_LABEL.shota}の振込</th>
                 <th scope="col" className="hidden sm:table-cell px-4 py-2.5 text-xs font-semibold text-right whitespace-nowrap" style={MUTED}>{PERSON_LABEL.miyu}の振込</th>
@@ -384,6 +520,7 @@ export default function AnalysisPage() {
                     <td className={num} style={p.spent === null ? MUTED : { ...TEXT, fontWeight: 600 }}>
                       {p.spent === null ? '—' : fmt(p.spent)}
                     </td>
+                    <td className={`hidden sm:table-cell ${num}`} style={MUTED}>{p.spentPctOfIncome === null ? '—' : pct1(p.spentPctOfIncome)}</td>
                     <td className={num} style={TEXT}>{fmt(p.transTotal)}</td>
                     <td className={`hidden sm:table-cell ${num}`} style={MUTED}>{fmt(p.transShota)}</td>
                     <td className={`hidden sm:table-cell ${num}`} style={MUTED}>{fmt(p.transMiyu)}</td>
@@ -396,13 +533,14 @@ export default function AnalysisPage() {
           </table>
         </div>
         <p className="px-4 sm:px-5 py-3 text-xs" style={{ ...MUTED, borderTop: '1px solid var(--border)' }}>
-          単位: 円。「—」は前月の記録がなく計算できない月です。「目標変更」の月は、振込合計 = 使った額 + 目標残高の増減 になります。
+          単位: 円。「—」は前月の記録がなく計算できない月です。「手取り比」は使った額 ÷ 2人の給料（手取り）の合計です。「目標変更」の月は、振込合計 = 使った額 + 目標残高の増減 になります。
         </p>
       </section>
 
       {/* 注記 */}
       <p className="text-xs leading-relaxed" style={MUTED}>
         ※「使った額」は「前月の目標残高 − 今回の残高」で求めた推定値です。振込以外の入金（返金など）があった月は、実際より少なく表示されます。
+        「手取りの◯%」は、使った額をその月に記録した2人の給料（手取り）の合計で割ったものです。ボーナスの月は給料が増えるため小さく出ます。
         食費などの内訳は記録していないため、ここでは表示できません。
       </p>
     </div>

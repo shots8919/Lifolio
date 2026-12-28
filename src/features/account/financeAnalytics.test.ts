@@ -10,6 +10,8 @@ import {
   findByMonth,
   summarize,
   spendingStats,
+  cushionStats,
+  annualSummaries,
   buildHighlights,
   buildAiSummaryInput,
 } from './financeAnalytics'
@@ -83,6 +85,26 @@ describe('toMonthlySeries', () => {
       rec({ month: '2026-01', target_balance: 100000, current_balance: 70000 }),
     ])
     expect(series[1].spent).toBe(30000)
+  })
+
+  it('手取りに占める割合 = 使った額 ÷ 2人の給料（手取り）合計、残りの割合 = 残り ÷ 目標', () => {
+    const series = toMonthlySeries([
+      rec({ month: '2026-01', target_balance: 100000, current_balance: 40000 }),
+      rec({ month: '2026-02', target_balance: 100000, current_balance: 66000, salary_shota: 330000, salary_miyu: 220000 }),
+    ])
+    expect(series[0].spentPctOfIncome).toBeNull() // 使った額が算出不能
+    expect(series[0].remainingPct).toBe(40)
+    expect(series[1].spentPctOfIncome).toBe(6.2) // 34000 / 550000 = 6.18%
+    expect(series[1].remainingPct).toBe(66)
+  })
+
+  it('給料0・目標0でも割合は null（0除算しない）', () => {
+    const series = toMonthlySeries([
+      rec({ month: '2026-01', target_balance: 0, current_balance: 0 }),
+      rec({ month: '2026-02', target_balance: 0, current_balance: 0 }),
+    ])
+    expect(series[1].spentPctOfIncome).toBeNull()
+    expect(series[1].remainingPct).toBeNull()
   })
 
   it('負担比率は保存済みの ratio を使い、無ければ振込額の比から求める', () => {
@@ -180,6 +202,66 @@ describe('spendingStats', () => {
   })
 })
 
+describe('cushionStats（口座の余裕）', () => {
+  it('最新・最少（目標に対する割合で比較）・平均割合を返す', () => {
+    const series = toMonthlySeries([
+      rec({ month: '2026-02', target_balance: 100000, current_balance: 45000 }), // 45%
+      rec({ month: '2026-03', target_balance: 100000, current_balance: 39000 }), // 39%
+      rec({ month: '2026-04', target_balance: 120000, current_balance: 42000 }), // 35%（額は3月より多いが割合は最少）
+      rec({ month: '2026-05', target_balance: 120000, current_balance: 90000 }), // 75%
+    ])
+    expect(cushionStats(series)).toEqual({
+      counted: 4,
+      latest: { month: '2026-05', value: 90000, pct: 75 },
+      min: { month: '2026-04', value: 42000, pct: 35 },
+      avgPct: 48.5,
+    })
+  })
+
+  it('期間で絞り込み、空なら null', () => {
+    const series = toMonthlySeries([
+      rec({ month: '2026-01', current_balance: 10000 }),
+      rec({ month: '2026-02', current_balance: 50000 }),
+    ])
+    expect(cushionStats(series, 1).min?.month).toBe('2026-02')
+    expect(cushionStats([])).toEqual({ counted: 0, latest: null, min: null, avgPct: null })
+  })
+})
+
+describe('annualSummaries（年間まとめ）', () => {
+  const series = toMonthlySeries([
+    rec({ month: '2025-11', target_balance: 100000, current_balance: 50000, trans_shota: 30000, trans_miyu: 20000 }),
+    rec({ month: '2025-12', target_balance: 100000, current_balance: 60000, trans_shota: 24000, trans_miyu: 16000, salary_shota: 300000, salary_miyu: 200000 }), // 40000
+    rec({ month: '2026-01', target_balance: 100000, current_balance: 80000, trans_shota: 12000, trans_miyu: 8000, salary_shota: 300000, salary_miyu: 200000 }), // 20000
+    rec({ month: '2026-02', target_balance: 100000, current_balance: 70000, trans_shota: 18000, trans_miyu: 12000, salary_shota: 300000, salary_miyu: 200000 }), // 30000
+  ])
+
+  it('暦年ごとに、記録数・使った額の合計/平均/最多/最少・2人の振込合計・手取り比を出す', () => {
+    const [y25, y26] = annualSummaries(series)
+    expect(y25).toEqual({
+      year: '2025', firstMonth: '2025-11', lastMonth: '2025-12', months: 2, spentMonths: 1,
+      spentTotal: 40000, spentAvg: 40000,
+      max: { month: '2025-12', value: 40000 }, min: { month: '2025-12', value: 40000 },
+      transShota: 54000, transMiyu: 36000,
+      spentPctOfIncome: 8,
+    })
+    expect(y26.spentTotal).toBe(50000)
+    expect(y26.spentAvg).toBe(25000)
+    expect(y26.max).toEqual({ month: '2026-02', value: 30000 })
+    expect(y26.spentPctOfIncome).toBe(5) // 50000 / 1,000,000
+    expect(y26.transShota + y26.transMiyu).toBe(50000)
+  })
+
+  it('年をまたいでも使った額は暦の前月から算出する（1月は前年12月の目標で計算）', () => {
+    const y26 = annualSummaries(series)[1]
+    expect(y26.spentMonths).toBe(2)
+  })
+
+  it('空なら空配列', () => {
+    expect(annualSummaries([])).toEqual([])
+  })
+})
+
 describe('buildHighlights', () => {
   it('平均との差と最多・最少月を事実として並べる', () => {
     const series = toMonthlySeries([
@@ -215,22 +297,43 @@ describe('buildHighlights', () => {
 })
 
 describe('buildAiSummaryInput', () => {
-  it('使った額の推移と振込合計だけを日本語キーで渡す（給料・残高は送らない）', () => {
-    const input = buildAiSummaryInput([
-      rec({ month: '2026-02', target_balance: 100000, current_balance: 60000, salary_shota: 999999 }),
-      rec({ month: '2026-03', target_balance: 100000, current_balance: 70000, trans_shota: 18000, trans_miyu: 12000 }),
-    ])
-    expect(input).toEqual({
-      対象月: '2026年3月',
-      共有口座で使った額の推移: [
-        { 月: '2026年2月', 使った額: null },
-        { 月: '2026年3月', 使った額: 30000 },
+  const records = [
+    rec({
+      month: '2026-02', target_balance: 100000, current_balance: 60000,
+      salary_shota: 330000, salary_miyu: 220000, trans_shota: 24000, trans_miyu: 16000, ratio_shota: 0.6, ratio_miyu: 0.4,
+      shota_deduct_items: [{ label: '株式会社テスト 家賃補助', amount: 20000 }],
+    }),
+    rec({
+      month: '2026-03', target_balance: 100000, current_balance: 70000,
+      salary_shota: 340000, salary_miyu: 230000, trans_shota: 18100, trans_miyu: 11900, ratio_shota: 0.6034, ratio_miyu: 0.3966,
+      miyu_deduct_items: [{ label: '交通費', amount: 8000 }],
+    }),
+  ]
+
+  it('直近の月ごとに、使った額・残り・目標と、夫／妻の給料（手取り）・振込額・負担割合を渡す', () => {
+    const input = buildAiSummaryInput(records)!
+    expect(input.対象月).toBe('2026年3月')
+    expect(input.月ごとの記録).toHaveLength(2)
+    expect(input.月ごとの記録[1]).toEqual({
+      月: '2026年3月',
+      使った額: 30000,
+      補充前の残り: 70000,
+      目標残高: 100000,
+      二人の内訳: [
+        { 人: '夫', '給料（手取り）': 340000, 振込額: 18100, '負担割合（%）': 60.3 },
+        { 人: '妻', '給料（手取り）': 230000, 振込額: 11900, '負担割合（%）': 39.7 },
       ],
-      対象月の振込合計: 30000,
-      使った額の平均: { 何ヶ月分か: 1, 平均額: 30000 },
     })
-    const sent = JSON.stringify(input)
-    expect(sent).not.toMatch(/salary|999999|balance|shota|miyu/i)
+    expect(input.使った額の平均).toEqual({ 何ヶ月分か: 1, 平均額: 30000 })
+  })
+
+  it('名前・控除の内訳（自由記述）・識別情報は送らない', () => {
+    const sent = JSON.stringify(buildAiSummaryInput(records))
+    expect(sent).not.toMatch(/shota|miyu|株式会社|家賃補助|交通費|confirmed|2026-01-01T/i)
+  })
+
+  it('期間（直近N件）で絞り込む', () => {
+    expect(buildAiSummaryInput(records, 1)!.月ごとの記録.map(m => m.月)).toEqual(['2026年3月'])
   })
 
   it('データが無ければ null', () => {
